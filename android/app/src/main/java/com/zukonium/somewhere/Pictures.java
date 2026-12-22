@@ -40,9 +40,12 @@ final class Pictures {
     private final File cache;
     private final Semaphore slots = new Semaphore(4);
 
-    Pictures(Context context, FileCore core) {
+    final SafeDoor door;
+
+    Pictures(Context context, FileCore core, SafeDoor door) {
         this.context = context;
         this.core = core;
+        this.door = door;
         this.cache = new File(context.getCacheDir(), "pictures");
         this.cache.mkdirs();
     }
@@ -56,7 +59,11 @@ final class Pictures {
         if (what.equals("looks")) return reply("text/plain", new Later(() -> new File(context.getFilesDir(), "looks.tsv")));
         String p = u.getQueryParameter("p");
         if (p == null) return reply("text/plain", new ByteArrayInputStream(new byte[0]));
-        if (what.equals("file")) return media(core, p, request.getRequestHeaders());
+        if (p.startsWith(SafeDoor.MARK)) return locked(what, p.substring(SafeDoor.MARK.length()), u, request.getRequestHeaders());
+        if (what.equals("file")) return media(() -> {
+            File f = core.at(p);
+            return new Body(f.getName(), f.length(), new Jumping(f));
+        }, request.getRequestHeaders());
         if (what.equals("page")) return reply("image/jpeg", new Later(() -> page(core.at(p), number(u, "n", 0), Math.max(200, Math.min(2400, number(u, "w", 1200))))));
         if (what.equals("thumb")) return reply("image/jpeg", new Later(() -> thumb(core.at(p))));
         if (what.equals("view")) return reply(asIs(p) ? mime(p) : "image/jpeg", new Later(() -> view(core.at(p))));
@@ -75,20 +82,20 @@ final class Pictures {
      * Sends a video to the player. The player asks for it in parts so you can jump around in it. The web view itself
      * skips the stream to the part it asked for, so the stream is handed over from the start of the file.
      */
-    private static WebResourceResponse media(FileCore core, String path, Map<String, String> asked) {
+    private static WebResourceResponse media(Opener opener, Map<String, String> asked) {
         Map<String, String> h = new HashMap<>();
         h.put("Accept-Ranges", "bytes");
         h.put("Cache-Control", "no-store");
         String range = null;
         for (Map.Entry<String, String> e : asked.entrySet()) if (e.getKey().equalsIgnoreCase("range")) range = e.getValue();
         try {
-            File f = core.at(path);
-            long size = f.length();
-            InputStream body = new Jumping(f);
+            Body it = opener.open();
+            long size = it.size;
+            InputStream body = it.in;
             java.util.regex.Matcher m = range == null ? null : java.util.regex.Pattern.compile("bytes=(\\d+)-(\\d*)").matcher(range.trim());
             if (m == null || !m.matches()) {
                 h.put("Content-Length", "" + size);
-                return new WebResourceResponse(mime(f.getName()), null, 200, "OK", h, body);
+                return new WebResourceResponse(mime(it.name), null, 200, "OK", h, body);
             }
             long a = Long.parseLong(m.group(1)), b = m.group(2).isEmpty() ? size - 1 : Math.min(size - 1, Long.parseLong(m.group(2)));
             if (a >= size) {
@@ -98,9 +105,124 @@ final class Pictures {
             }
             h.put("Content-Range", "bytes " + a + "-" + b + "/" + size);
             h.put("Content-Length", "" + (b - a + 1));
-            return new WebResourceResponse(mime(f.getName()), null, 206, "Partial Content", h, body);
+            return new WebResourceResponse(mime(it.name), null, 206, "Partial Content", h, body);
         } catch (IOException | NumberFormatException e) {
             return new WebResourceResponse("text/plain", null, 404, "Not Found", h, new ByteArrayInputStream(new byte[0]));
+        }
+    }
+
+    private static final class Body {
+
+        final String name;
+        final long size;
+        final InputStream in;
+
+        Body(String name, long size, InputStream in) {
+            this.name = name;
+            this.size = size;
+            this.in = in;
+        }
+    }
+
+    private interface Opener {
+        Body open() throws IOException;
+    }
+
+    /* ---------- the safe folder ---------- */
+
+    /** Previews of locked files are made in memory and kept only there, until the folder is locked again. */
+    private final android.util.LruCache<String, byte[]> kept = new android.util.LruCache<String, byte[]>(40 << 20) {
+        @Override
+        protected int sizeOf(String k, byte[] v) {
+            return v.length;
+        }
+    };
+
+    void forgetSafe() {
+        kept.evictAll();
+        synchronized (pdfLock) {
+            if (bookKey.startsWith(SafeDoor.MARK)) closeBook();
+        }
+    }
+
+    private WebResourceResponse locked(String what, String id, Uri u, Map<String, String> asked) {
+        try {
+            if (!door.shown) throw new IOException("Locked");
+            SafeCore.Item i = door.core.item(id);
+            if (what.equals("file")) return media(() -> new Body(i.name, i.size, door.core.read(id).stream()), asked);
+            String m = mime(i.name);
+            WebResourceResponse r;
+            if (what.equals("view") && asIs(i.name) || ext(i.name).equals("svg")) r = reply(m, new Late(() -> door.core.read(id).stream()));
+            else if (what.equals("page")) r = reply("image/jpeg", new Late(() -> made(id + "p" + number(u, "n", 0) + "-" + number(u, "w", 1200), 88, () -> render(SafeDoor.MARK + id, () -> door.fd(id), number(u, "n", 0), Math.max(200, Math.min(2400, number(u, "w", 1200)))))));
+            else if (what.equals("view")) r = reply("image/jpeg", new Late(() -> made(id + "v", 90, () -> m.startsWith("video/") ? frame(id, 1280) : door.picture(id, 2600))));
+            else r = reply("image/jpeg", new Late(() -> made(id + "t", 80, () -> {
+                if (m.startsWith("video/")) return frame(id, 420);
+                if (m.startsWith("audio/")) return cover(id);
+                if (m.equals("application/pdf")) return render(SafeDoor.MARK + id, () -> door.fd(id), 0, 360);
+                return m.startsWith("image/") ? door.picture(id, 360) : null;
+            })));
+            r.getResponseHeaders().put("Cache-Control", "no-store");
+            return r;
+        } catch (IOException e) {
+            return reply("text/plain", new ByteArrayInputStream(new byte[0]));
+        }
+    }
+
+    private InputStream made(String k, int quality, Maker maker) throws IOException {
+        byte[] b = kept.get(k);
+        if (b == null) {
+            slots.acquireUninterruptibly();
+            try {
+                Bitmap x = maker.make();
+                if (x == null) throw new IOException("No picture");
+                java.io.ByteArrayOutputStream o = new java.io.ByteArrayOutputStream(1 << 16);
+                flat(x).compress(Bitmap.CompressFormat.JPEG, quality, o);
+                b = o.toByteArray();
+                if (door.shown) kept.put(k, b);
+            } catch (IOException e) {
+                throw e;
+            } catch (Exception | OutOfMemoryError e) {
+                throw new IOException("No picture", e);
+            } finally {
+                slots.release();
+            }
+        }
+        return new ByteArrayInputStream(b);
+    }
+
+    private Bitmap frame(String id, int max) throws IOException {
+        android.media.MediaMetadataRetriever r = new android.media.MediaMetadataRetriever();
+        try (SafeDoor.Media d = door.media(id)) {
+            r.setDataSource(d);
+            return r.getScaledFrameAtTime(0, android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC, max, max);
+        } finally {
+            r.release();
+        }
+    }
+
+    private Bitmap cover(String id) throws IOException {
+        android.media.MediaMetadataRetriever r = new android.media.MediaMetadataRetriever();
+        try (SafeDoor.Media d = door.media(id)) {
+            r.setDataSource(d);
+            byte[] b = r.getEmbeddedPicture();
+            return b == null ? null : BitmapFactory.decodeByteArray(b, 0, b.length);
+        } finally {
+            r.release();
+        }
+    }
+
+    int[] pdfInfoSafe(String id) throws IOException {
+        return pdfInfo(SafeDoor.MARK + id, () -> door.fd(id));
+    }
+
+    /** Removes the previews of a file that is going into the safe folder. */
+    void forget(File f) throws IOException {
+        String k = slot(f, "").getName();
+        String start = k.substring(0, k.indexOf('-') + 1);
+        File[] l = cache.listFiles((d, n) -> n.startsWith(start));
+        if (l != null) for (File x : l) x.delete();
+        synchronized (pdfLock) {
+            if (bookKey.startsWith(f.getPath() + "|")) closeBook();
         }
     }
 
@@ -133,12 +255,25 @@ final class Pictures {
     private ParcelFileDescriptor bookFile;
     private String bookKey = "";
 
-    private PdfRenderer open(File f) throws IOException {
-        String k = f.getPath() + "|" + f.length() + "|" + f.lastModified();
+    private interface Fd {
+        ParcelFileDescriptor open() throws IOException;
+    }
+
+    private static String bookName(File f) {
+        return f.getPath() + "|" + f.length() + "|" + f.lastModified();
+    }
+
+    private static Fd plain(File f) {
+        return () -> {
+            if (!f.isFile()) throw new IOException("The file is no longer there");
+            return ParcelFileDescriptor.open(f, ParcelFileDescriptor.MODE_READ_ONLY);
+        };
+    }
+
+    private PdfRenderer open(String k, Fd fd) throws IOException {
         if (book != null && k.equals(bookKey)) return book;
         closeBook();
-        if (!f.isFile()) throw new IOException("The file is no longer there");
-        bookFile = ParcelFileDescriptor.open(f, ParcelFileDescriptor.MODE_READ_ONLY);
+        bookFile = fd.open();
         try {
             book = new PdfRenderer(bookFile);
             bookKey = k;
@@ -168,8 +303,12 @@ final class Pictures {
 
     /** {pages, width, height of the first page} */
     int[] pdfInfo(File f) throws IOException {
+        return pdfInfo(bookName(f), plain(f));
+    }
+
+    private int[] pdfInfo(String k, Fd fd) throws IOException {
         synchronized (pdfLock) {
-            PdfRenderer r = open(f);
+            PdfRenderer r = open(k, fd);
             try (PdfRenderer.Page p = r.openPage(0)) {
                 return new int[] { r.getPageCount(), Math.max(1, p.getWidth()), Math.max(1, p.getHeight()) };
             } catch (RuntimeException e) {
@@ -179,18 +318,20 @@ final class Pictures {
     }
 
     private File page(File f, int n, int w) throws IOException {
-        return keep(slot(f, "p" + n + "-" + w), 88, () -> {
-            synchronized (pdfLock) {
-                try (PdfRenderer.Page p = open(f).openPage(n)) {
-                    double k = (double) w / Math.max(1, p.getWidth());
-                    if (k * p.getHeight() > 6000) k = 6000.0 / p.getHeight();
-                    Bitmap b = Bitmap.createBitmap(Math.max(1, (int) Math.round(p.getWidth() * k)), Math.max(1, (int) Math.round(p.getHeight() * k)), Bitmap.Config.ARGB_8888);
-                    b.eraseColor(Color.WHITE);
-                    p.render(b, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY);
-                    return b;
-                }
+        return keep(slot(f, "p" + n + "-" + w), 88, () -> render(bookName(f), plain(f), n, w));
+    }
+
+    private Bitmap render(String key, Fd fd, int n, int w) throws IOException {
+        synchronized (pdfLock) {
+            try (PdfRenderer.Page p = open(key, fd).openPage(n)) {
+                double k = (double) w / Math.max(1, p.getWidth());
+                if (k * p.getHeight() > 6000) k = 6000.0 / p.getHeight();
+                Bitmap b = Bitmap.createBitmap(Math.max(1, (int) Math.round(p.getWidth() * k)), Math.max(1, (int) Math.round(p.getHeight() * k)), Bitmap.Config.ARGB_8888);
+                b.eraseColor(Color.WHITE);
+                p.render(b, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY);
+                return b;
             }
-        });
+        }
     }
 
     private static WebResourceResponse reply(String mime, InputStream body) {
@@ -217,10 +358,10 @@ final class Pictures {
 
     private File slot(File f, String kind) throws IOException {
         try {
-            byte[] d = MessageDigest.getInstance("SHA-256").digest((kind + f.getPath() + "|" + f.length() + "|" + f.lastModified()).getBytes(StandardCharsets.UTF_8));
+            byte[] d = MessageDigest.getInstance("SHA-256").digest((f.getPath() + "|" + f.length() + "|" + f.lastModified()).getBytes(StandardCharsets.UTF_8));
             StringBuilder s = new StringBuilder();
             for (int i = 0; i < 16; i++) s.append(Character.forDigit((d[i] >> 4) & 15, 16)).append(Character.forDigit(d[i] & 15, 16));
-            return new File(cache, s + ".jpg");
+            return new File(cache, s + "-" + kind + ".jpg");
         } catch (java.security.NoSuchAlgorithmException e) {
             throw new IOException(e);
         }
@@ -237,13 +378,7 @@ final class Pictures {
             if (out.length() > 0) return out;
             Bitmap b = maker.make();
             if (b == null) throw new IOException("No picture");
-            if (b.hasAlpha()) {
-                Bitmap flat = Bitmap.createBitmap(b.getWidth(), b.getHeight(), Bitmap.Config.ARGB_8888);
-                Canvas c = new Canvas(flat);
-                c.drawColor(Color.WHITE);
-                c.drawBitmap(b, 0, 0, null);
-                b = flat;
-            }
+            b = flat(b);
             File part = File.createTempFile("pic", null, cache);
             try (FileOutputStream o = new FileOutputStream(part)) {
                 b.compress(Bitmap.CompressFormat.JPEG, quality, o);
@@ -257,6 +392,15 @@ final class Pictures {
         } finally {
             slots.release();
         }
+    }
+
+    private static Bitmap flat(Bitmap b) {
+        if (!b.hasAlpha()) return b;
+        Bitmap flat = Bitmap.createBitmap(b.getWidth(), b.getHeight(), Bitmap.Config.ARGB_8888);
+        Canvas c = new Canvas(flat);
+        c.drawColor(Color.WHITE);
+        c.drawBitmap(b, 0, 0, null);
+        return flat;
     }
 
     File thumb(File f) throws IOException {
@@ -294,7 +438,11 @@ final class Pictures {
     }
 
     static Bitmap decode(File f, int max) throws IOException {
-        return ImageDecoder.decodeBitmap(ImageDecoder.createSource(f), (d, info, s) -> {
+        return decode(ImageDecoder.createSource(f), max);
+    }
+
+    static Bitmap decode(ImageDecoder.Source source, int max) throws IOException {
+        return ImageDecoder.decodeBitmap(source, (d, info, s) -> {
             d.setAllocator(ImageDecoder.ALLOCATOR_SOFTWARE);
             int w = info.getSize().getWidth(), h = info.getSize().getHeight();
             float k = (float) max / Math.max(w, h);
@@ -357,6 +505,7 @@ final class Pictures {
         File[] l = cache.listFiles();
         if (l == null) return;
         long n = 0;
+        for (File f : l) if (f.getName().indexOf('-') < 0) f.delete(); // named the old way, so nobody could find them again
         for (File f : l) n += f.length();
         if (n < (300L << 20)) return;
         final Map<File, Long> t = new HashMap<>();
@@ -369,23 +518,34 @@ final class Pictures {
         }
     }
 
+    private interface Stream {
+        InputStream open() throws IOException;
+    }
+
     private interface Source {
         File file() throws IOException;
     }
 
     /** Opens the file only when the web view starts reading, so many previews load side by side. */
-    private static final class Later extends InputStream {
-
-        private final Source source;
-        private InputStream in;
+    private static final class Later extends Late {
 
         Later(Source source) {
+            super(() -> new FileInputStream(source.file()));
+        }
+    }
+
+    private static class Late extends InputStream {
+
+        private final Stream source;
+        private InputStream in;
+
+        Late(Stream source) {
             this.source = source;
         }
 
         private synchronized InputStream in() {
             if (in == null) try {
-                in = new FileInputStream(source.file());
+                in = source.open();
             } catch (IOException | RuntimeException e) {
                 in = new ByteArrayInputStream(new byte[0]); // the page shows an icon instead
             }

@@ -61,6 +61,8 @@ public class SomewherePlugin extends Plugin {
     });
     private FileCore core;
     private Pictures pictures;
+    private SafeDoor door;
+    private volatile boolean front = true;
     private volatile List<FileCore.Entry> last = Collections.emptyList();
     private volatile int studyRun = 0;
     private long lastTick = 0;
@@ -68,7 +70,9 @@ public class SomewherePlugin extends Plugin {
     @Override
     public void load() {
         core = new FileCore(Environment.getExternalStorageDirectory());
-        pictures = new Pictures(getContext(), core);
+        door = SafeDoor.get(getContext(), core.root);
+        door.shown = false;
+        pictures = new Pictures(getContext(), core, door);
         study.execute(pictures::trim);
         PlayerService.listener = s -> notifyListeners("sound", s);
         getBridge().setWebViewClient(
@@ -80,6 +84,19 @@ public class SomewherePlugin extends Plugin {
                 }
             }
         );
+    }
+
+    @Override
+    protected void handleOnStart() {
+        front = true;
+        if (!door.shown) secret(false);
+    }
+
+    @Override
+    protected void handleOnStop() {
+        front = false;
+        hideSafe();
+        work.execute(door.core::lock); // waits for files that are being moved in or out right now
     }
 
     @Override
@@ -288,7 +305,8 @@ public class SomewherePlugin extends Plugin {
     @PluginMethod
     public void erase(PluginCall call) {
         each(call, (o, i, n) -> {
-            if (o.has("id")) core.eraseBinned(o.getString("id"));
+            if (o.has("safe")) door.core.erase(o.getString("safe"));
+            else if (o.has("id")) core.eraseBinned(o.getString("id"));
             else {
                 File f = core.at(o.getString("from"));
                 core.erase(f);
@@ -389,7 +407,8 @@ public class SomewherePlugin extends Plugin {
     public void zipList(PluginCall call) {
         run(call, () -> {
             JSONArray l = new JSONArray();
-            for (String[] e : FileCore.zipList(core.at(call.getString("path")), 5000)) l.put(new JSONArray().put(e[0]).put(Long.parseLong(e[1])));
+            String p = call.getString("path", "");
+            for (String[] e : SafeDoor.is(p) ? FileCore.zipList(door.core.read(SafeDoor.id(p)).stream(), 5000) : FileCore.zipList(core.at(p), 5000)) l.put(new JSONArray().put(e[0]).put(Long.parseLong(e[1])));
             JSObject o = new JSObject();
             o.put("items", l);
             call.resolve(o);
@@ -399,7 +418,8 @@ public class SomewherePlugin extends Plugin {
     @PluginMethod
     public void pdf(PluginCall call) {
         run(call, () -> {
-            int[] i = pictures.pdfInfo(core.at(call.getString("path")));
+            String p = call.getString("path", "");
+            int[] i = SafeDoor.is(p) ? pictures.pdfInfoSafe(SafeDoor.id(p)) : pictures.pdfInfo(core.at(p));
             JSObject o = new JSObject();
             o.put("pages", i[0]);
             o.put("w", i[1]);
@@ -476,11 +496,20 @@ public class SomewherePlugin extends Plugin {
     @PluginMethod
     public void open(PluginCall call) {
         run(call, () -> {
-            File f = core.at(call.getString("path"));
-            if (!f.isFile()) throw new IOException("The file is no longer there");
-            Uri u = uri(f);
-            Intent i = new Intent(Intent.ACTION_VIEW).setDataAndType(u, Pictures.mime(f.getName())).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
-            i.setClipData(ClipData.newRawUri(f.getName(), u));
+            String p = call.getString("path", ""), name;
+            Uri u;
+            boolean safe = SafeDoor.is(p);
+            if (safe) {
+                name = door.core.item(SafeDoor.id(p)).name;
+                u = door.lend(SafeDoor.id(p), 0, 0);
+            } else {
+                File f = core.at(p);
+                if (!f.isFile()) throw new IOException("The file is no longer there");
+                name = f.getName();
+                u = uri(f);
+            }
+            Intent i = new Intent(Intent.ACTION_VIEW).setDataAndType(u, Pictures.mime(name)).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | (safe ? 0 : Intent.FLAG_GRANT_WRITE_URI_PERMISSION));
+            i.setClipData(ClipData.newRawUri(name, u));
             go(call, call.getBoolean("choose", false) ? Intent.createChooser(i, "Open with") : i, "No app on this phone opens this kind of file");
         });
     }
@@ -494,6 +523,18 @@ public class SomewherePlugin extends Plugin {
             if (stale != null) for (File s : stale) if (System.currentTimeMillis() - s.lastModified() > 3600_000L) s.delete();
             out.mkdirs();
             JSONArray in = call.getArray("paths");
+            if (in.length() > 0 && SafeDoor.is(in.getString(0))) {
+                ArrayList<Uri> u = new ArrayList<>();
+                List<String> n = new ArrayList<>();
+                for (int i = 0; i < in.length(); i++) {
+                    String id = SafeDoor.id(in.getString(i)), name = door.core.item(id).name, m = Pictures.mime(name);
+                    boolean photo = m.startsWith("image/") && !m.equals("image/gif") && !m.equals("image/svg+xml"), again = photo && (small || place);
+                    u.add(again ? door.lend(id, small ? 1920 : 4096, small ? 80 : 93) : door.lend(id, 0, 0));
+                    n.add(again ? "x.jpg" : name);
+                }
+                send(call, u, n);
+                return;
+            }
             List<File> l = new ArrayList<>();
             for (int i = 0; i < in.length(); i++) {
                 File f = core.at(in.getString(i));
@@ -511,21 +552,185 @@ public class SomewherePlugin extends Plugin {
                 l = Collections.singletonList(core.zip(l, n, out, "Files.zip", this::tick));
             }
             ArrayList<Uri> u = new ArrayList<>();
-            String type = null;
-            ClipData clip = null;
+            List<String> n = new ArrayList<>();
             for (File f : l) {
-                Uri x = uri(f);
-                u.add(x);
-                String m = Pictures.mime(f.getName());
-                type = type == null || type.equals(m) ? m : type.split("/")[0].equals(m.split("/")[0]) ? m.split("/")[0] + "/*" : "*/*";
-                if (clip == null) clip = ClipData.newRawUri("", x);
-                else clip.addItem(new ClipData.Item(x));
+                u.add(uri(f));
+                n.add(f.getName());
             }
-            Intent i = new Intent(u.size() == 1 ? Intent.ACTION_SEND : Intent.ACTION_SEND_MULTIPLE).setType(type).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-            if (u.size() == 1) i.putExtra(Intent.EXTRA_STREAM, u.get(0));
-            else i.putParcelableArrayListExtra(Intent.EXTRA_STREAM, u);
-            i.setClipData(clip);
-            go(call, Intent.createChooser(i, null), "Nothing on this phone can receive these files");
+            send(call, u, n);
+        });
+    }
+
+    private void send(PluginCall call, ArrayList<Uri> u, List<String> names) {
+        String type = null;
+        ClipData clip = null;
+        for (int k = 0; k < u.size(); k++) {
+            String m = Pictures.mime(names.get(k));
+            type = type == null || type.equals(m) ? m : type.split("/")[0].equals(m.split("/")[0]) ? m.split("/")[0] + "/*" : "*/*";
+            if (clip == null) clip = ClipData.newRawUri("", u.get(k));
+            else clip.addItem(new ClipData.Item(u.get(k)));
+        }
+        Intent i = new Intent(u.size() == 1 ? Intent.ACTION_SEND : Intent.ACTION_SEND_MULTIPLE).setType(type).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        if (u.size() == 1) i.putExtra(Intent.EXTRA_STREAM, u.get(0));
+        else i.putParcelableArrayListExtra(Intent.EXTRA_STREAM, u);
+        i.setClipData(clip);
+        go(call, Intent.createChooser(i, null), "Nothing on this phone can receive these files");
+    }
+
+    /* ---------- safe folder ---------- */
+
+    private void hideSafe() {
+        door.shown = false;
+        pictures.forgetSafe();
+        if (front) secret(false); // when leaving the app it stays on, so the recent apps screen shows nothing
+    }
+
+    /** While on, Android keeps the screen out of screenshots and the recent apps list. */
+    private void secret(boolean on) {
+        if (getActivity() == null) return;
+        getActivity().runOnUiThread(() -> {
+            if (on) getActivity().getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE);
+            else getActivity().getWindow().clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE);
+        });
+    }
+
+    private static void refuse(PluginCall call, Exception e) {
+        call.reject(e instanceof SafeCore.WrongPin ? "Not that one. Try again" : say(e), e instanceof SafeCore.WrongPin ? "PIN" : "OTHER");
+    }
+
+    @PluginMethod
+    public void safeState(PluginCall call) {
+        run(call, () -> {
+            JSObject o = new JSObject();
+            o.put("exists", door.core.exists());
+            o.put("open", door.core.isOpen());
+            o.put("wait", door.waitLeft());
+            o.put("canFinger", door.canFinger());
+            o.put("finger", door.canFinger() && door.hasFinger());
+            call.resolve(o);
+        });
+    }
+
+    /** Makes the safe folder with this PIN, or opens it. Too many wrong tries mean waiting. */
+    @PluginMethod
+    public void safeOpen(PluginCall call) {
+        run(call, () -> {
+            String pin = call.getString("pin", "");
+            if (!pin.matches("\\d{6}")) throw new IOException("The PIN has 6 digits");
+            try {
+                if (Boolean.TRUE.equals(call.getBoolean("make", false))) {
+                    door.dropFinger();
+                    door.core.create(pin);
+                } else {
+                    long w = door.waitLeft();
+                    if (w > 0) {
+                        call.reject("Too many tries", "WAIT", new JSObject().put("wait", w));
+                        return;
+                    }
+                    door.core.open(pin);
+                }
+                door.tried(true);
+                call.resolve();
+            } catch (SafeCore.WrongPin e) {
+                door.tried(false);
+                long w = door.waitLeft();
+                if (w > 0) call.reject("Too many tries", "WAIT", new JSObject().put("wait", w));
+                else refuse(call, e);
+            }
+        });
+    }
+
+    @PluginMethod
+    public void safeFinger(PluginCall call) {
+        run(call, () -> door.openByFinger(getActivity(), () -> {
+            door.tried(true);
+            call.resolve();
+        }, (m, c) -> call.reject(m, c)));
+    }
+
+    @PluginMethod
+    public void safeFingerSet(PluginCall call) {
+        run(call, () -> {
+            if (!Boolean.TRUE.equals(call.getBoolean("on", false))) {
+                door.dropFinger();
+                call.resolve();
+            } else door.keepFinger(getActivity(), call::resolve, (m, c) -> call.reject(m, c));
+        });
+    }
+
+    @PluginMethod
+    public void safeRenew(PluginCall call) {
+        run(call, () -> {
+            String pin = call.getString("pin", "");
+            if (!pin.matches("\\d{6}")) throw new IOException("The PIN has 6 digits");
+            door.core.renew(pin);
+            call.resolve();
+        });
+    }
+
+    /** The list, for the open folder on screen. From here on Android hides the screen from screenshots and recent apps. */
+    @PluginMethod
+    public void safeList(PluginCall call) {
+        run(call, () -> {
+            JSONArray l = new JSONArray();
+            for (SafeCore.Item i : door.core.list()) l.put(new JSONObject().put("id", i.id).put("name", i.name).put("path", i.path).put("note", i.note).put("size", i.size).put("time", i.time));
+            JSObject o = new JSObject();
+            o.put("items", l);
+            o.put("unreadable", door.core.unreadable());
+            door.shown = true;
+            secret(true);
+            call.resolve(o);
+        });
+    }
+
+    /** The folder left the screen. Files can still be added until the app is left. */
+    @PluginMethod
+    public void safeHide(PluginCall call) {
+        hideSafe();
+        call.resolve();
+    }
+
+    @PluginMethod
+    public void safeLock(PluginCall call) {
+        hideSafe();
+        run(call, () -> {
+            door.core.lock();
+            call.resolve();
+        });
+    }
+
+    @PluginMethod
+    public void safePut(PluginCall call) {
+        each(call, (o, i, n) -> {
+            String from = o.getString("from");
+            File f = core.at(from);
+            pictures.forget(f);
+            SafeCore.Item x = door.core.put(f, from, o.optString("note"), (d, t) -> tick(i * 1000L + (t == 0 ? 0 : d * 1000 / t), n * 1000L));
+            pictures.forget(f);
+            announce(Collections.singletonList(f.getPath()));
+            JSObject r = new JSObject();
+            r.put("id", x.id);
+            return r;
+        });
+    }
+
+    @PluginMethod
+    public void safeTake(PluginCall call) {
+        each(call, (o, i, n) -> {
+            File f = door.core.take(o.getString("id"), core, (d, t) -> tick(i * 1000L + (t == 0 ? 0 : d * 1000 / t), n * 1000L));
+            announce(Collections.singletonList(f.getPath()));
+            return told(f);
+        });
+    }
+
+    @PluginMethod
+    public void safeWipe(PluginCall call) {
+        hideSafe();
+        run(call, () -> {
+            door.dropFinger();
+            door.core.wipe();
+            door.tried(true);
+            call.resolve();
         });
     }
 

@@ -33,7 +33,7 @@ public final class FileCore {
 
     /** Our bin: a hidden folder on the same storage, so binning is an instant rename. */
     public static final String BIN = ".somewhere-bin";
-    private static final String PART = ".somewhere-part-";
+    static final String PART = ".somewhere-part-";
 
     public interface Progress {
         void at(long done, long total);
@@ -107,12 +107,13 @@ public final class FileCore {
         final Path data = rootPath.resolve("Android/data");
         final Path obb = rootPath.resolve("Android/obb");
         final Path bin = rootPath.resolve(BIN);
+        final Path safe = rootPath.resolve(SafeCore.DIR);
         Files.walkFileTree(
             rootPath,
             new SimpleFileVisitor<Path>() {
                 @Override
                 public FileVisitResult preVisitDirectory(Path d, BasicFileAttributes a) {
-                    if (d.equals(data) || d.equals(obb) || d.equals(bin)) return FileVisitResult.SKIP_SUBTREE;
+                    if (d.equals(data) || d.equals(obb) || d.equals(bin) || d.equals(safe)) return FileVisitResult.SKIP_SUBTREE;
                     String r = d.equals(rootPath) ? "" : rootPath.relativize(d).toString();
                     index.put(r, dirs.size());
                     dirs.add(r);
@@ -399,7 +400,17 @@ public final class FileCore {
         }
     }
 
-    /** Extracts into a new folder. Entries that try to escape that folder are refused. */
+    /** What is inside a zip that can only be read from start to end. Sizes may be unknown (-1). */
+    public static List<String[]> zipList(InputStream in, int most) throws IOException {
+        List<String[]> out = new ArrayList<>();
+        try (ZipInputStream z = new ZipInputStream(new BufferedInputStream(in, 1 << 16))) {
+            for (ZipEntry x; out.size() < most && (x = z.getNextEntry()) != null; ) if (!x.isDirectory()) out.add(new String[] { x.getName(), "" + x.getSize() });
+        } catch (java.util.zip.ZipException | IllegalArgumentException e) {
+            throw new IOException("This zip is damaged or can’t be read");
+        }
+        return out;
+    }
+
     /** What is inside a zip, without extracting it: {name, size in bytes or -1}. */
     public static List<String[]> zipList(File zip, int most) throws IOException {
         List<String[]> out = new ArrayList<>();
@@ -414,6 +425,7 @@ public final class FileCore {
         return out;
     }
 
+    /* Extracts into a new folder. Entries that try to escape that folder are refused. */
     public File unzip(File zip, File parent, Progress p) throws IOException {
         String n = zip.getName();
         int dot = n.lastIndexOf('.');

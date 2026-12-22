@@ -13,7 +13,7 @@ public class FakePhone {
     static String d(String s) { return new String(Base64.getDecoder().decode(s), StandardCharsets.UTF_8); }
     interface Each { String go(String[] a) throws Exception; }
     public static void main(String[] a) throws Exception {
-        File root = new File(a[0]), web = new File(a[1]), priv = new File(a[2]); priv.mkdirs(); FileCore c = new FileCore(root); HttpServer s = HttpServer.create(new InetSocketAddress(Integer.parseInt(a[3])), 0); s.setExecutor(java.util.concurrent.Executors.newFixedThreadPool(8));
+        File root = new File(a[0]), web = new File(a[1]), priv = new File(a[2]); priv.mkdirs(); FileCore c = new FileCore(root); SafeCore v = new SafeCore(root, 8); final byte[][] kept = new byte[1][]; HttpServer s = HttpServer.create(new InetSocketAddress(Integer.parseInt(a[3])), 0); s.setExecutor(java.util.concurrent.Executors.newFixedThreadPool(8));
         final List<FileCore.Entry>[] last = new List[] { new ArrayList<>() };
         s.createContext("/", x -> {
             String p = x.getRequestURI().getPath(), q = x.getRequestURI().getRawQuery(); byte[] out; int code = 200; String type = "application/json";
@@ -27,7 +27,7 @@ public class FakePhone {
                         case "copy": r = each(rows, i -> told(c, c.copy(c.at(i[0]), c.at(i[1]), i[2], FileCore.QUIET))); break;
                         case "bin": r = each(rows, i -> "\"id\":" + j(c.bin(c.at(i[0])))); break;
                         case "restore": r = each(rows, i -> told(c, c.restore(i[3], c.at(i[1]), i[2]))); break;
-                        case "erase": r = each(rows, i -> { if (!i[3].isEmpty()) c.eraseBinned(i[3]); else c.erase(c.at(i[0])); return "\"x\":1"; }); break;
+                        case "erase": r = each(rows, i -> { if (i[3].startsWith("safe:")) v.erase(i[3].substring(5)); else if (!i[3].isEmpty()) c.eraseBinned(i[3]); else c.erase(c.at(i[0])); return "\"x\":1"; }); break;
                         case "makeDir": c.makeDir(f[0]); r = "{}"; break;
                         case "renameDir": c.renameDir(f[0], f[1]); r = "{}"; break;
                         case "removeDir": r = "{\"gone\":" + c.removeEmpty(c.at(f[0])) + "}"; break;
@@ -39,10 +39,21 @@ public class FakePhone {
                         case "loadNotes": { File n = new File(priv, "notes"); r = "{\"text\":" + j(n.exists() ? new String(Files.readAllBytes(n.toPath()), StandardCharsets.UTF_8) : "") + "}"; break; }
                         case "saveNotes": Files.write(new File(priv, "notes").toPath(), f[0].getBytes(StandardCharsets.UTF_8)); r = "{}"; break;
                         case "study": { Map<String, String> m = c.duplicates(last[0], new HashMap<>(), FileCore.QUIET); StringBuilder b = new StringBuilder(); for (FileCore.Entry e : last[0]) if (m.containsKey(e.path)) b.append(e.path + "\t" + e.size + "\t" + e.time + "\t" + m.get(e.path) + "\t-\t0\n"); Files.write(new File(priv, "looks").toPath(), b.toString().getBytes(StandardCharsets.UTF_8)); r = "{}"; break; }
+                        case "safeState": r = "{\"exists\":" + v.exists() + ",\"open\":" + v.isOpen() + "}"; break;
+                        case "safeOpen": if (f[1].equals("true")) v.create(f[0]); else v.open(f[0]); r = "{}"; break;
+                        case "safeKeep": kept[0] = v.key(); r = "{}"; break;
+                        case "safeFinger": v.openWith(kept[0]); r = "{}"; break;
+                        case "safeRenew": v.renew(f[0]); r = "{}"; break;
+                        case "safeLock": v.lock(); r = "{}"; break;
+                        case "safeWipe": v.wipe(); r = "{}"; break;
+                        case "safeList": { StringBuilder b = new StringBuilder(); for (SafeCore.Item i : v.list()) b.append(b.length() > 0 ? "," : "").append("{\"id\":" + j(i.id) + ",\"name\":" + j(i.name) + ",\"path\":" + j(i.path) + ",\"note\":" + j(i.note) + ",\"size\":" + i.size + ",\"time\":" + i.time + "}"); r = "{\"items\":[" + b + "],\"unreadable\":" + v.unreadable() + "}"; break; }
+                        case "safePut": r = each(rows, i -> "\"id\":" + j(v.put(c.at(i[0]), i[0], i[1], FileCore.QUIET).id)); break;
+                        case "safeTake": r = each(rows, i -> told(c, v.take(i[0], c, FileCore.QUIET))); break;
                         default: throw new IOException("Unknown " + p);
                     } }
                     out = r.getBytes(StandardCharsets.UTF_8);
-                } else if (p.startsWith("/_sw/")) { File f = p.endsWith("scan") ? new File(priv, "scan") : p.endsWith("looks") ? new File(priv, "looks") : c.at(URLDecoder.decode(q.split("&")[0].substring(2), "UTF-8")); if (p.endsWith("page")) f = new File(web, "sample/img/bill.jpg"); if ((p.endsWith("thumb") || p.endsWith("view")) && f.getName().endsWith(".mp4")) f = new File(web, "sample/img/dawn.jpg"); out = f.exists() ? Files.readAllBytes(f.toPath()) : new byte[0]; type = p.contains("thumb") || p.contains("view") || p.contains("page") ? "image/jpeg" : p.contains("file") ? "video/webm" : "application/json"; }
+                } else if (p.startsWith("/_sw/") && q.startsWith("p=safe%3A")) { String id = q.split("&")[0].substring(9); String nm = v.item(id).name; boolean pic = !p.endsWith("file"); out = nm.endsWith(".mp4") && pic ? Files.readAllBytes(new File(web, "sample/img/dawn.jpg").toPath()) : v.all(id, 1 << 28); type = pic ? "image/jpeg" : "video/webm"; }
+                else if (p.startsWith("/_sw/")) { File f = p.endsWith("scan") ? new File(priv, "scan") : p.endsWith("looks") ? new File(priv, "looks") : c.at(URLDecoder.decode(q.split("&")[0].substring(2), "UTF-8")); if (p.endsWith("page")) f = new File(web, "sample/img/bill.jpg"); if ((p.endsWith("thumb") || p.endsWith("view")) && f.getName().endsWith(".mp4")) f = new File(web, "sample/img/dawn.jpg"); out = f.exists() ? Files.readAllBytes(f.toPath()) : new byte[0]; type = p.contains("thumb") || p.contains("view") || p.contains("page") ? "image/jpeg" : p.contains("file") ? "video/webm" : "application/json"; }
                 else { File f = new File(web, p.equals("/") ? "index.html" : p); out = Files.readAllBytes(f.toPath()); type = p.endsWith(".js") ? "text/javascript" : p.endsWith(".woff2") ? "font/woff2" : p.endsWith(".jpg") ? "image/jpeg" : p.endsWith(".webm") ? "video/webm" : "text/html"; }
             } catch (Exception e) { code = p.startsWith("/api/") ? 500 : 404; out = String.valueOf(e.getMessage()).getBytes(StandardCharsets.UTF_8); }
             String rg = x.getRequestHeaders().getFirst("Range"); if (rg != null && code == 200 && p.contains("file")) { int from = Integer.parseInt(rg.replaceAll("bytes=(\\d+)-.*", "$1")), all = out.length; out = Arrays.copyOfRange(out, Math.min(from, all), all); x.getResponseHeaders().add("Content-Range", "bytes " + from + "-" + (all - 1) + "/" + all); x.getResponseHeaders().add("Accept-Ranges", "bytes"); code = 206; }

@@ -13,6 +13,8 @@
     <!-- Use a sound as ringtone, alarm or notification -->
     <uses-permission android:name="android.permission.WRITE_SETTINGS" tools:ignore="ProtectedPermissions" />
     <uses-permission android:name="android.permission.VIBRATE" />
+    <!-- Open the safe folder with a fingerprint -->
+    <uses-permission android:name="android.permission.USE_BIOMETRIC" />
 
     <!-- Audio goes on playing with the screen off, with controls in the notification area -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
@@ -45,6 +47,13 @@
             android:name=".PlayerService"
             android:exported="false"
             android:foregroundServiceType="mediaPlayback" />
+
+        <!-- Hands a file from the safe folder to the app you chose for it, without writing an unlocked copy -->
+        <provider
+            android:name=".SafeProvider"
+            android:authorities="${applicationId}.safe"
+            android:exported="false"
+            android:grantUriPermissions="true" />
 
         <provider
             android:name="androidx.core.content.FileProvider"
