@@ -8,6 +8,12 @@ import com.getcapacitor.BridgeActivity;
 public class MainActivity extends BridgeActivity {
 
     @Override
+    public boolean dispatchTouchEvent(android.view.MotionEvent e) {
+        TextFinder.touched = android.os.SystemClock.uptimeMillis(); // reading words waits while you use the app
+        return super.dispatchTouchEvent(e);
+    }
+
+    @Override
     protected void onCreate(Bundle savedInstanceState) {
         registerPlugin(SomewherePlugin.class);
         super.onCreate(savedInstanceState);

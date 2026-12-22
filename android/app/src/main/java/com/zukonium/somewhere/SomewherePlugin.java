@@ -138,6 +138,7 @@ public class SomewherePlugin extends Plugin {
     private static String say(Throwable e) {
         if (e instanceof java.nio.file.AccessDeniedException) return "Android doesn’t allow changes there";
         if (e instanceof java.nio.file.NoSuchFileException) return "The file is no longer there";
+        if (!(e instanceof IOException)) android.util.Log.w("Somewhere", "unexpected", e);
         String m = e.getMessage();
         return e instanceof IOException && !(e instanceof java.nio.file.FileSystemException) && m != null ? m : "Something went wrong";
     }

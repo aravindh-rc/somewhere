@@ -47,6 +47,7 @@ final class TextFinder {
     private static TextFinder one;
 
     final WordsCore core;
+    static volatile long touched = 0;
     volatile Told told = null;
     volatile int done = 0, total = 0;
     private final Context context;
@@ -150,6 +151,11 @@ final class TextFinder {
         return b != null && b.isCharging();
     }
 
+    /** Your taps and swipes come first: nothing new is started until the screen has been left alone for a moment. */
+    private void quiet(int me) throws InterruptedException {
+        while (me == run && front && android.os.SystemClock.uptimeMillis() - touched < 2500) Thread.sleep(300);
+    }
+
     /** Waits while the phone is hot. Stops when the battery is low. */
     private void rest(int me, long took) throws InterruptedException {
         PowerManager p = context.getSystemService(PowerManager.class);
@@ -179,6 +185,7 @@ final class TextFinder {
         int n = 0;
         long said = 0;
         for (FileCore.Entry e : l) {
+            quiet(me);
             if (me != run) return;
             long t = System.currentTimeMillis();
             File f = files.at(e.path);
@@ -300,6 +307,7 @@ final class TextFinder {
         StringBuilder o = new StringBuilder();
         try (ParcelFileDescriptor d = file; PdfRenderer r = new PdfRenderer(d)) {
             for (int i = 0; i < Math.min(PAGES, r.getPageCount()) && o.length() < WordsCore.MOST; i++) {
+                if (me != 0) quiet(me);
                 if (me != 0 && me != run) throw new Stopped();
                 Bitmap b;
                 try (PdfRenderer.Page p = r.openPage(i)) {
