@@ -273,9 +273,24 @@ final class Pictures {
 
     File view(File f) throws IOException {
         String n = f.getName();
-        if (mime(n).startsWith("video/")) return keep(slot(f, "v"), 88, () -> ThumbnailUtils.createVideoThumbnail(f, new Size(1080, 1080), null));
+        if (mime(n).startsWith("video/")) return keep(slot(f, "first"), 88, () -> firstFrame(f));
         if (asIs(n) && f.length() < (16L << 20)) return f;
         return keep(slot(f, "v"), 90, () -> decode(f, 2600));
+    }
+
+    /** The picture a video starts with, so nothing jumps when it begins to play. */
+    private static Bitmap firstFrame(File f) throws IOException {
+        android.media.MediaMetadataRetriever r = new android.media.MediaMetadataRetriever();
+        try {
+            r.setDataSource(f.getPath());
+            Bitmap b = r.getScaledFrameAtTime(0, android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC, 1280, 1280);
+            if (b != null) return b;
+        } catch (RuntimeException e) {
+            /* some formats only work the other way */
+        } finally {
+            r.release();
+        }
+        return ThumbnailUtils.createVideoThumbnail(f, new Size(1080, 1080), null);
     }
 
     static Bitmap decode(File f, int max) throws IOException {

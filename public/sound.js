@@ -22,7 +22,7 @@ function draw() {
 }
 function small() { if (!s) return; for (const e of [$('#mplay'), $('#splay')]) if (e && e.dataset.on !== String(!!s.playing)) { e.dataset.on = !!s.playing; e.innerHTML = s.playing ? I.pause : I.play; e.setAttribute('aria-label', s.playing ? 'Pause' : 'Play'); } if ($('#srate')) $('#srate').textContent = `${s.rate || 1}× speed`; const n = box.querySelector('[data-a=snext]'); if (n) n.disabled = s.i >= Q.length - 1; box.firstElementChild?.classList.toggle('on', !!s.playing); line(); }
 function line() { if (!s) return; const a = at(), k = s.dur ? a / s.dur : 0; $('#mline')?.style.setProperty('--k', k); if (open && !hold && $('#sseek')) { fillRange($('#sseek'), k); $('#sat').textContent = clock(a); $('#slen').textContent = s.dur ? clock(s.dur) : ''; } }
-const close = () => { if (!open) return false; open = false; box.className = ''; box.innerHTML = ''; return true; }, show = () => { open = true; box.className = 'on'; draw(); };
+const close = () => { if (!open) return false; open = false; Motion.bye(box); box.className = ''; box.innerHTML = ''; return true; }, show = () => { const was = open; open = true; box.className = 'on'; draw(); if (!was) Motion.rise(box); };
 
 App.sound = {
   async play(f, list) {

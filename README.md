@@ -65,7 +65,7 @@ After this, every change to the app builds a new version by itself.
 
 | Folder | What is inside |
 | --- | --- |
-| `public/` | The screens. Open `public/index.html` through any local web server to try it with sample files. |
+| `public/` | The screens. `motion.js` holds every animation. Open `public/index.html` through any local web server to try it with sample files. |
 | `android/` | The phone side, in Java. `FileCore.java` does all file work and has no Android code, so it is easy to test. |
 | `tools/` | `build-web.mjs` prepares the screens for the APK, `signing.sh` prepares signing, `test.sh` tests the file handling. |
 | `test/` | File tests, screen tests and `phone.mjs`, which drives the app on a virtual phone. |
