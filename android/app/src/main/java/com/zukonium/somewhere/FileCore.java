@@ -255,6 +255,20 @@ public final class FileCore {
             Files.move(a.toPath(), mid.toPath());
             Files.move(mid.toPath(), b.toPath());
         } else Files.move(a.toPath(), b.toPath());
+        followBin(rel(a) + "/", rel(b) + "/");
+    }
+
+    /** Files in the bin go back to the renamed folder, not to one with the old name. */
+    private void followBin(String from, String to) {
+        File[] l = new File(root, BIN).listFiles();
+        if (l != null) for (File box : l) try {
+            Path note = new File(box, "from").toPath();
+            if (!Files.isRegularFile(note)) continue;
+            String[] n = new String(Files.readAllBytes(note), StandardCharsets.UTF_8).split("\n", 2);
+            if (n.length == 2 && n[1].startsWith(from)) Files.write(note, (n[0] + "\n" + to + n[1].substring(from.length())).getBytes(StandardCharsets.UTF_8));
+        } catch (IOException e) {
+            /* the old note still works */
+        }
     }
 
     /** Removes a folder only where it is empty. Any file still inside stays, with the folders that lead to it. */
@@ -386,6 +400,20 @@ public final class FileCore {
     }
 
     /** Extracts into a new folder. Entries that try to escape that folder are refused. */
+    /** What is inside a zip, without extracting it: {name, size in bytes or -1}. */
+    public static List<String[]> zipList(File zip, int most) throws IOException {
+        List<String[]> out = new ArrayList<>();
+        try (java.util.zip.ZipFile z = new java.util.zip.ZipFile(zip)) {
+            for (java.util.Enumeration<? extends ZipEntry> e = z.entries(); e.hasMoreElements() && out.size() < most; ) {
+                ZipEntry x = e.nextElement();
+                if (!x.isDirectory()) out.add(new String[] { x.getName(), "" + x.getSize() });
+            }
+        } catch (java.util.zip.ZipException | IllegalArgumentException e) {
+            throw new IOException("This zip is damaged or can’t be read");
+        }
+        return out;
+    }
+
     public File unzip(File zip, File parent, Progress p) throws IOException {
         String n = zip.getName();
         int dot = n.lastIndexOf('.');

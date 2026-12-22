@@ -5,7 +5,7 @@ name: Phone test
 on:
   push:
     branches: [main]
-    paths: ['android/**', 'public/phone.js', 'test/phone.mjs', '.github/workflows/phone-test.yml']
+    paths: ['android/**', 'public/**', 'test/**', '.github/workflows/phone-test.yml']
   workflow_dispatch:
 
 permissions:

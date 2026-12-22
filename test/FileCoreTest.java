@@ -33,7 +33,8 @@ public class FileCoreTest {
         put(r, "Documents/a.jpg", "newer"); File b = c.restore(id, c.at("Documents"), "a.jpg"); ok(b.getName().equals("a (1).jpg") && read(b).equals("other") && read(c.at("Documents/a.jpg")).equals("newer"), "restore never overwrites"); ok(c.bins().equals("[]"), "bin is empty after restore");
         id = c.bin(b); c.eraseBinned(id); ok(c.bins().equals("[]"), "erase from bin"); final String gone = id; fails(() -> c.binned(gone), "erased file"); fails(() -> c.binned("../x"), "bad bin id"); fails(() -> c.bin(c.at("Documents")), "binning a folder"); fails(() -> c.erase(c.at("Documents")), "erasing a folder");
         // folders
-        put(r, "Work/One/f.txt", "f"); c.renameDir("Work", "Job"); ok(c.at("Job/One/f.txt").exists() && !c.at("Work").exists(), "folder renamed"); c.renameDir("Job", "job"); ok(c.at("job/One/f.txt").exists(), "folder capital letters");
+        put(r, "Work/One/g.txt", "g"); String gb = c.bin(c.at("Work/One/g.txt")); File zz = c.zip(java.util.Collections.singletonList(put2(r, "in.txt")), java.util.Collections.singletonList("a/in.txt"), r, "l.zip", FileCore.QUIET); ok(FileCore.zipList(zz, 9).get(0)[0].equals("a/in.txt"), "zip contents listed"); zz.delete();
+        put(r, "Work/One/f.txt", "f"); c.renameDir("Work", "Job"); ok(c.at("Job/One/f.txt").exists() && !c.at("Work").exists(), "folder renamed"); ok(c.bins().contains("Job/One/g.txt"), "binned files follow a renamed folder"); c.eraseBinned(gb); c.renameDir("Job", "job"); ok(c.at("job/One/f.txt").exists(), "folder capital letters");
         fails(() -> c.renameDir("job", "job/In"), "folder into itself"); fails(() -> c.renameDir("job", "Documents"), "folder over another"); fails(() -> c.renameDir("", "x"), "renaming the storage root");
         new File(r, "job/Empty/E2").mkdirs(); c.removeEmpty(c.at("job")); ok(c.at("job/One/f.txt").exists() && !c.at("job/Empty").exists(), "only empty folders go"); ok(!c.removeEmpty(r), "root is never removed");
         // zip
@@ -49,4 +50,5 @@ public class FileCoreTest {
         String h1 = FileCore.looks(p, W, H), h2 = FileCore.looks(q, W, H); int diff = 0; for (int i = 0; i < 64; i++) if (h1.charAt(i) != h2.charAt(i)) diff++; ok(h1.length() == 64 && diff <= 3, "brighter copy still looks alike"); ok(FileCore.sharpness(p, W, H) > 28 && FileCore.sharpness(f, W, H) < 28, "blur is measured");
         System.out.println(n + " checks passed");
     }
+    static File put2(File r, String p) throws Exception { put(r, p, "in"); return new File(r, p); }
 }

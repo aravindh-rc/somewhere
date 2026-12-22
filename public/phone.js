@@ -27,7 +27,7 @@ const Phone = (() => {
   const typeOf = (p, n, d) => leftover(p, n, d) ? 'tmp' : KIND[ext(n)] || 'misc';
   const cut = path => { const i = path.lastIndexOf('/'); return i < 0 ? ['', path] : [path.slice(0, i), path.slice(i + 1)]; }, join = (p, n) => p ? p + '/' + n : n;
 
-  let S, on = {}, info = {}, seq = 0, first = [], after = [], busy = false, again = false, disk = new Set(), idle = [], looks = null, scanned = 0;
+  let turn = 0, changes = 0, S, on = {}, info = {}, seq = 0, first = [], after = [], busy = false, again = false, disk = new Set(), idle = [], looks = null, scanned = 0;
   const me = {
     P, ext, get info() { return info; }, get busy() { return busy; }, get looking() { return looks; }, get age() { return Date.now() - scanned; },
     nid: () => ++seq, typeOf, sourceOf,
@@ -37,15 +37,25 @@ const Phone = (() => {
     },
     async refreshInfo() { info = await P.info(); return info; },
     askAccess: () => P.askAccess(),
-    /** Reads the storage again. Files already on screen keep their identity. */
-    async scan() {
-      if (busy) await me.settled(); const { bins } = await P.scan(), { dirs, files } = await (await fetch('/_sw/scan?t=' + Date.now())).json(); if (busy) return me.scan(); scanned = Date.now(); await me.refreshInfo();
-      const old = new Map(), box = new Map(); for (const f of S.files) f.box ? box.set(f.box, f) : f.at && old.set(f.at, f); const out = [];
-      for (const [i, n, s, d] of files) { const p = dirs[i], at = join(p, n); let f = old.get(at); if (f) { if (f.d !== d || f.s !== s) { f.h = f.ph = f.blur = undefined; f.v = 0; } } else { const k = S.memo[at] || {}; f = { id: ++seq, at, p, n, m: (k.m || []).filter(x => S.marks.some(m => m.id === x)), rev: k.r ? 'keep' : null }; if (k.s) f.safe = 1; } f.s = s; f.d = d; f.t = typeOf(p, n, d); f.why = f.t === 'tmp' ? leftover(p, n, d) : ''; f.src = sourceOf(p); f.bin = null; out.push(f); }
-      for (const [id, from, when, s, d] of bins) { const [p, n] = cut(from), k = S.memo[from] || {}; const f = box.get(id) || { id: ++seq, box: id, p, n, m: k.m || [], rev: 'keep' }; Object.assign(f, { s, d, bin: when, t: typeOf(p, n, d) === 'tmp' ? KIND[ext(n)] || 'misc' : typeOf(p, n, d), src: sourceOf(p) }); out.push(f); }
-      S.files = out; S.folders = dirs.filter(Boolean); disk = new Set(S.folders); await me.readLooks(); P.study();
+    /** The list from last time, plus every change made since. False when there is none yet. */
+    async recall() {
+      try { const { count, bins } = await P.recall(); if (count < 0) return false; const raw = await (await fetch('/_sw/scan?t=' + Date.now())).json(); take(replay(raw), bins); await me.readLooks(); return true; } catch { return false; }
+    },
+    /** Reads the storage again. Files already on screen keep their identity. Returns true when something is different.
+        Without `now`, it waits until nothing is open or selected before it changes the list. */
+    async scan(now) {
+      const mine = ++turn;
+      for (;;) {
+        await me.settled(); const at = changes, { bins } = await P.scan(); if (mine !== turn) return false;
+        while (!now && !on.calm()) { await new Promise(r => setTimeout(r, 500)); if (mine !== turn) return false; }
+        if (busy || at !== changes) continue; // something was changed meanwhile, so this list is already old
+        const raw = await (await fetch('/_sw/scan?t=' + Date.now())).json(); if (busy || at !== changes || mine !== turn) { if (mine !== turn) return false; continue; }
+        forget(); scanned = Date.now(); const diff = take(raw, bins); await me.refreshInfo(); await me.readLooks(); P.study(); return diff;
+      }
     },
     async readLooks() { try { const t = await (await fetch('/_sw/looks?t=' + Date.now())).text(), m = new Map(); for (const l of t.split('\n')) { const c = l.split('\t'); if (c.length === 6) m.set(c[0], c); } for (const f of S.files) { const c = f.at && m.get(f.at); if (!c || +c[1] !== f.s || +c[2] !== f.d) continue; f.h = c[3].length > 40 ? c[3] : undefined; f.ph = c[4].length === 64 ? c[4] : undefined; f.blur = c[5] === '1' && f.src !== 'Screenshots' ? 1 : undefined; } } catch {} },
+    kind: n => KIND[ext(n)], where: f => f.box ? `.somewhere-bin/${f.box}/file/${f.n}` : me.real(f),
+    file: f => `/_sw/file?p=${enc(me.where(f) || '')}&v=${f.d}`, page: (f, n, w) => `/_sw/page?p=${enc(me.where(f))}&n=${n}&w=${w}&v=${f.d}`,
     // where a file really is, for showing it
     real(f) { return f.at || (f.box ? null : f.from?.at) || null; },
     thumb(f) { const a = f.box ? `.somewhere-bin/${f.box}/file/${f.n}` : me.real(f); return a ? `/_sw/thumb?p=${enc(a)}&v=${f.d}` : f.url || ''; },
@@ -56,12 +66,28 @@ const Phone = (() => {
     sync() { if (busy) { again = true; return; } if (first.length || after.length || me.pending()) pump(); },
     pending: () => S.files.some(wants) || S.folders.some(d => !disk.has(d)),
     settled: () => busy ? new Promise(r => idle.push(r)) : Promise.resolve(),
-    erase(fs) { first.push(async () => { const l = fs.filter(f => f.box || f.at); if (!l.length) return; const r = await P.erase({ items: l.map(f => f.box ? { id: f.box } : { from: f.at }) }); const bad = l.filter((f, i) => !r.items[i].ok); if (bad.length) { S.files.push(...bad); on.fail(`${bad.length === 1 ? bad[0].n : bad.length + ' files'} couldn’t be deleted`, bad, r.items.find(x => !x.ok).error); } }); me.sync(); },
-    renameDir(a, b) { first.push(async () => { await P.renameDir({ from: a, to: b }); const m = p => p === a ? b : p.startsWith(a + '/') ? b + p.slice(a.length) : p; S.files.forEach(f => { if (f.at) f.at = m(f.at); }); disk = new Set([...disk].map(m)); }); me.sync(); },
-    removeDir(d) { after.push(async () => { const { gone } = await P.removeDir({ path: d }); disk = new Set([...disk].filter(p => p !== d && !p.startsWith(d + '/'))); if (!gone) { on.fail('Some files in that folder couldn’t be removed', [], ''); await rescanSoon(); } }); me.sync(); },
+    erase(fs) { first.push(async () => { const l = fs.filter(f => f.box || f.at); if (!l.length) return; const r = await P.erase({ items: l.map(f => f.box ? { id: f.box } : { from: f.at }) }); const bad = l.filter((f, i) => !r.items[i].ok); jot(...l.filter((f, i) => r.items[i].ok && f.at).map(f => ['-', f.at])); if (bad.length) { S.files.push(...bad); on.fail(`${bad.length === 1 ? bad[0].n : bad.length + ' files'} couldn’t be deleted`, bad, r.items.find(x => !x.ok).error); } }); me.sync(); },
+    renameDir(a, b) { first.push(async () => { await P.renameDir({ from: a, to: b }); jot(['r', a, b]); const m = p => p === a ? b : p.startsWith(a + '/') ? b + p.slice(a.length) : p; S.files.forEach(f => { if (f.at) f.at = m(f.at); }); disk = new Set([...disk].map(m)); }); me.sync(); },
+    removeDir(d) { after.push(async () => { const { gone } = await P.removeDir({ path: d }); disk = new Set([...disk].filter(p => p !== d && !p.startsWith(d + '/'))); if (gone) jot(['x', d]); if (!gone) { on.fail('Some files in that folder couldn’t be removed', [], ''); await rescanSoon(); } }); me.sync(); },
     /** Jobs the user waits for: zip and unzip. */
-    job(fn) { return new Promise((ok, no) => { first.push(async () => { try { ok(await fn(P)); } catch (e) { no(e); } }); me.sync(); }); }
+    job(fn) { return new Promise((ok, no) => { first.push(async () => { try { const r = await fn(P); if (r?.time) jot(['+', r.path, r.size, r.time]); ok(r); } catch (e) { no(e); } }); me.sync(); }); }
   };
+  // Builds the list the screens use from what is on the disk. Returns true when it differs from the list before.
+  function take({ dirs, files }, bins) {
+    const old = new Map(), box = new Map(); let same = 0, diff = false; for (const f of S.files) f.box ? box.set(f.box, f) : f.at && old.set(f.at, f); const out = [];
+    for (const [i, n, s, d] of files) { const p = dirs[i], at = join(p, n); let f = old.get(at); if (f) { if (f.d !== d || f.s !== s) { f.h = f.ph = f.blur = undefined; f.v = 0; diff = true; } else same++; } else { const k = S.memo[at] || {}; f = { id: ++seq, at, p, n, m: (k.m || []).filter(x => S.marks.some(m => m.id === x)), rev: k.r ? 'keep' : null }; if (k.s) f.safe = 1; } f.s = s; f.d = d; f.t = typeOf(p, n, d); f.why = f.t === 'tmp' ? leftover(p, n, d) : ''; f.src = sourceOf(p); f.bin = null; out.push(f); }
+    for (const [id, from, when, s, d] of bins) { const [p, n] = cut(from), k = S.memo[from] || {}; if (box.has(id)) same++; const f = box.get(id) || { id: ++seq, box: id, p, n, m: k.m || [], rev: 'keep' }; Object.assign(f, { s, d, bin: when, t: typeOf(p, n, d) === 'tmp' ? KIND[ext(n)] || 'misc' : typeOf(p, n, d), src: sourceOf(p) }); out.push(f); }
+    const fd = dirs.filter(Boolean); diff ||= same !== out.length || out.length !== S.files.length || fd.length !== S.folders.length; S.files = out; S.folders = fd; disk = new Set(fd); return diff;
+  }
+  // The saved list is only as new as the last full look. Changes made since are kept in a short diary and applied on top.
+  const DIARY = 'somewhere-diary'; let diary = []; try { diary = JSON.parse(localStorage.getItem(DIARY)) || []; } catch {}
+  const jot = (...e) => { changes++; diary.push(...e); try { localStorage.setItem(DIARY, JSON.stringify(diary)); } catch {} }, forget = () => { diary = []; try { localStorage.removeItem(DIARY); } catch {} };
+  function replay({ dirs, files }) {
+    if (!diary.length) return { dirs, files }; const m = new Map(files.map(([i, n, s, d]) => [join(dirs[i], n), [s, d]])), D = new Set(dirs), under = (p, a) => p === a || p.startsWith(a + '/');
+    for (const [k, a, b, c] of diary) { if (k === '-') m.delete(a); else if (k === '+') { m.set(a, [b, c]); for (let p = cut(a)[0]; p; p = cut(p)[0]) D.add(p); } else if (k === 'd') D.add(a); else if (k === 'x') { for (const p of D) if (under(p, a)) D.delete(p); }
+      else if (k === 'r') { for (const [p, v] of [...m]) if (under(p, a)) { m.delete(p); m.set(b + p.slice(a.length), v); } for (const p of [...D]) if (under(p, a)) { D.delete(p); D.add(b + p.slice(a.length)); } } }
+    D.add(''); const list = [...D].sort(), ix = new Map(list.map((d, i) => [d, i])); return { dirs: list, files: [...m].map(([p, [s, d]]) => { const [x, n] = cut(p); return [ix.get(x) ?? 0, n, s, d]; }) };
+  }
   // f.p/f.n/f.bin say where the user wants the file; f.at/f.box say where it is
   const wants = f => f.stuck ? '' : f.bin && f.at ? 'bin' : !f.bin && f.box ? 'restore' : !f.bin && f.at && f.at !== join(f.p, f.n) ? 'move' : !f.bin && !f.at && !f.box && (f.from || f.blob) ? (f.from ? 'copy' : 'write') : '';
   let late = 0; const rescanSoon = async () => { late = 1; };
@@ -74,17 +100,18 @@ const Phone = (() => {
       for (let guard = 0; guard < 500; guard++) {
         again = false;
         while (first.length) { try { await first.shift()(); } catch (e) { on.fail('That didn’t work', [], e.message); late = 1; } }
-        const miss = S.folders.filter(d => !disk.has(d)); for (const d of miss) { try { await P.makeDir({ path: d }); } catch (e) { S.folders = S.folders.filter(x => x !== d); on.fail('The folder couldn’t be made', [], e.message); } disk.add(d); }
+        const miss = S.folders.filter(d => !disk.has(d)); for (const d of miss) { try { await P.makeDir({ path: d }); jot(['d', d]); } catch (e) { S.folders = S.folders.filter(x => x !== d); on.fail('The folder couldn’t be made', [], e.message); } disk.add(d); }
         const by = {}; for (const f of S.files) { const w = wants(f); if (w) (by[w] ||= []).push(f); } let did = 0;
         for (const kind of ['bin', 'restore', 'move', 'copy', 'write']) { const l = by[kind]?.slice(0, 200); if (!l) continue; did = 1; l.forEach(f => f.was = [f.p, f.n]); let res;
           if (kind === 'write') { res = []; for (const f of l) { try { res.push({ ok: true, ...await write(f) }); } catch (e) { res.push({ ok: false, error: e.message }); } } }
           else { const from = f => kind === 'copy' ? f.from.at || '' : f.at; try { res = (await P[kind]({ items: l.map(f => kind === 'restore' ? { id: f.box, dir: f.p, name: f.n } : { from: from(f), dir: f.p, name: f.n }) })).items; } catch (e) { res = l.map(() => ({ ok: false, error: e.message })); } }
-          const bad = []; l.forEach((f, i) => { const r = res[i]; if (!r.ok) { bad.push(f); revert(f); } else if (kind === 'bin') { f.box = r.id; f.at = null; } else { settle(f, r); if (kind === 'write') f.v = 0; } });
+          const bad = []; l.forEach((f, i) => { const r = res[i]; if (!r.ok) { bad.push(f); revert(f); } else if (kind === 'bin') { jot(['-', f.at]); f.box = r.id; f.at = null; } else { if (kind === 'move') jot(['-', f.at]); settle(f, r); jot(['+', f.at, f.s, f.d]); if (kind === 'write') f.v = 0; } });
           if (bad.length) on.fail(`${bad.length === 1 ? bad[0].n : bad.length + ' files'} couldn’t be ${{ bin: 'binned', restore: 'restored', move: 'moved', copy: 'copied', write: 'saved' }[kind]}`, bad, res.find(r => !r.ok).error);
         }
         if (did || first.length || miss.length) continue; if (after.length) { try { await after.shift()(); } catch (e) { on.fail('That didn’t work', [], e.message); } continue; } if (!again) break;
       }
-    } finally { busy = false; on.work(false); idle.splice(0).forEach(r => r()); if (late) { late = 0; me.scan().then(on.changed); } else on.changed(); }
+    } finally { busy = false; on.work(false); idle.splice(0).forEach(r => r()); if (late) { late = 0; me.scan(1).then(on.changed, () => {}); } else on.changed(); }
   }
   return me;
 })();
+globalThis.SomewherePhone = Phone;

@@ -70,6 +70,7 @@ public class SomewherePlugin extends Plugin {
         core = new FileCore(Environment.getExternalStorageDirectory());
         pictures = new Pictures(getContext(), core);
         study.execute(pictures::trim);
+        PlayerService.listener = s -> notifyListeners("sound", s);
         getBridge().setWebViewClient(
             new BridgeWebViewClient(getBridge()) {
                 @Override
@@ -84,6 +85,8 @@ public class SomewherePlugin extends Plugin {
     @Override
     protected void handleOnDestroy() {
         studyRun++;
+        PlayerService.listener = null;
+        study.execute(pictures::closeBook);
         work.shutdown();
         study.shutdown();
     }
@@ -162,7 +165,7 @@ public class SomewherePlugin extends Plugin {
     @PluginMethod
     public void scan(PluginCall call) {
         run(call, () -> {
-            File out = new File(getContext().getCacheDir(), "scan.json"), part = new File(getContext().getCacheDir(), "scan.part");
+            File out = new File(getContext().getFilesDir(), "scan.json"), part = new File(getContext().getFilesDir(), "scan.part");
             try (Writer w = new BufferedWriter(new OutputStreamWriter(new FileOutputStream(part), StandardCharsets.UTF_8), 1 << 16)) {
                 last = core.scan(w);
             }
@@ -170,6 +173,18 @@ public class SomewherePlugin extends Plugin {
             JSObject o = new JSObject();
             o.put("count", last.size());
             o.put("bins", new JSONArray(core.bins()));
+            call.resolve(o);
+        });
+    }
+
+    /** The bin, and whether there is a list from last time to show while the storage is read again. */
+    @PluginMethod
+    public void recall(PluginCall call) {
+        run(call, () -> {
+            boolean there = new File(getContext().getFilesDir(), "scan.json").length() > 0;
+            JSObject o = new JSObject();
+            o.put("count", there ? 1 : -1);
+            o.put("bins", there ? new JSONArray(core.bins()) : new JSONArray());
             call.resolve(o);
         });
     }
@@ -365,6 +380,79 @@ public class SomewherePlugin extends Plugin {
             } finally {
                 part.delete();
             }
+        });
+    }
+
+    /* ---------- looking inside, playing ---------- */
+
+    @PluginMethod
+    public void zipList(PluginCall call) {
+        run(call, () -> {
+            JSONArray l = new JSONArray();
+            for (String[] e : FileCore.zipList(core.at(call.getString("path")), 5000)) l.put(new JSONArray().put(e[0]).put(Long.parseLong(e[1])));
+            JSObject o = new JSObject();
+            o.put("items", l);
+            call.resolve(o);
+        });
+    }
+
+    @PluginMethod
+    public void pdf(PluginCall call) {
+        run(call, () -> {
+            int[] i = pictures.pdfInfo(core.at(call.getString("path")));
+            JSObject o = new JSObject();
+            o.put("pages", i[0]);
+            o.put("w", i[1]);
+            o.put("h", i[2]);
+            call.resolve(o);
+        });
+    }
+
+    @PluginMethod
+    public void soundPlay(PluginCall call) {
+        run(call, () -> {
+            JSArray in = call.getArray("paths");
+            List<String> l = new ArrayList<>();
+            for (int i = 0; i < in.length(); i++) l.add(core.at(in.getString(i)).getPath());
+            int i = Math.max(0, Math.min(l.size() - 1, call.getInt("i", 0)));
+            if (l.isEmpty() || !new File(l.get(i)).isFile()) throw new IOException("The file is no longer there");
+            float rate = call.getFloat("rate", 1f);
+            getActivity().runOnUiThread(() -> {
+                try {
+                    PlayerService.play(getContext(), core.root.getPath() + "/", l, i, rate);
+                    call.resolve();
+                } catch (RuntimeException e) {
+                    call.reject("Android didn’t allow playing right now");
+                }
+            });
+        });
+    }
+
+    @PluginMethod
+    public void soundDo(PluginCall call) {
+        getActivity().runOnUiThread(() -> {
+            PlayerService.command(call.getString("what", ""), call.getDouble("v", 0.0));
+            call.resolve();
+        });
+    }
+
+    @PluginMethod
+    public void soundState(PluginCall call) {
+        getActivity().runOnUiThread(() -> call.resolve(PlayerService.state()));
+    }
+
+    /** black: the strips behind the status and gesture bars. awake: keep the screen on. land: turn sideways. */
+    @PluginMethod
+    public void screen(PluginCall call) {
+        getActivity().runOnUiThread(() -> {
+            android.view.Window w = getActivity().getWindow();
+            if (call.hasOption("black") && Boolean.TRUE.equals(call.getBoolean("black"))) w.getDecorView().setBackgroundColor(android.graphics.Color.BLACK);
+            if (call.hasOption("awake")) {
+                if (Boolean.TRUE.equals(call.getBoolean("awake"))) w.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                else w.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+            }
+            if (call.hasOption("land")) getActivity().setRequestedOrientation(Boolean.TRUE.equals(call.getBoolean("land")) ? android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE : android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED);
+            call.resolve();
         });
     }
 

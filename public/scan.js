@@ -152,3 +152,4 @@ for (const id of ['pick2', 'cam2']) $('#' + id).addEventListener('change', e => 
 addEventListener('resize', () => { if (!Z) return; if (Z.view === 'crop') Z.refit?.(); const f = $('#vf'); if (f) fitBox(f, +f.dataset.w, +f.dataset.h); });
 document.addEventListener('visibilitychange', () => { if (document.hidden && Z?.view === 'cam' && Z.stream) { stop(); Z.off = 1; } else if (!document.hidden && Z?.off) { Z.off = 0; camera(); } });
 }
+App.start();
