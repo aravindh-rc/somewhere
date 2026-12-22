@@ -601,36 +601,57 @@ public final class SafeCore {
             Mac h = Mac.getInstance("HmacSHA256");
             h.init(new SecretKeySpec(pass.length == 0 ? new byte[1] : pass, "HmacSHA256"));
             byte[] b = pbkdf2(h, salt, p * 128 * r);
-            int w = 32 * r;
-            int[] x = new int[w], y = new int[w], v = new int[n * w], t = new int[16];
+            // The p parts don't depend on each other, so they run side by side: quicker for you, the same work for a guesser
+            Thread[] help = new Thread[p];
+            Throwable[] bad = new Throwable[1];
+            boolean side = Runtime.getRuntime().availableProcessors() > 1;
             for (int k = 0; k < p; k++) {
-                int o = k * 128 * r;
-                for (int i = 0; i < w; i++) x[i] = (b[o + i * 4] & 255) | (b[o + i * 4 + 1] & 255) << 8 | (b[o + i * 4 + 2] & 255) << 16 | b[o + i * 4 + 3] << 24;
-                for (int i = 0; i < n; i++) {
-                    System.arraycopy(x, 0, v, i * w, w);
-                    mix(x, y, t, r);
-                    int[] s = x;
-                    x = y;
-                    y = s;
+                int part = k;
+                if (!side || k == p - 1) {
+                    lane(b, part, n, r);
+                    continue;
                 }
-                for (int i = 0; i < n; i++) {
-                    int j = (x[w - 16] & (n - 1)) * w;
-                    for (int q = 0; q < w; q++) x[q] ^= v[j + q];
-                    mix(x, y, t, r);
-                    int[] s = x;
-                    x = y;
-                    y = s;
-                }
-                for (int i = 0; i < w; i++) {
-                    b[o + i * 4] = (byte) x[i];
-                    b[o + i * 4 + 1] = (byte) (x[i] >>> 8);
-                    b[o + i * 4 + 2] = (byte) (x[i] >>> 16);
-                    b[o + i * 4 + 3] = (byte) (x[i] >>> 24);
-                }
+                help[k] = new Thread(() -> {
+                    try {
+                        lane(b, part, n, r);
+                    } catch (Throwable e) {
+                        bad[0] = e;
+                    }
+                });
+                help[k].start();
             }
+            for (Thread t : help) if (t != null) t.join();
+            if (bad[0] != null) throw new IOException("Not enough memory to check the PIN. Close some apps and try again");
             return pbkdf2(h, b, len);
-        } catch (GeneralSecurityException e) {
+        } catch (GeneralSecurityException | InterruptedException e) {
             throw new IOException(e);
+        }
+    }
+
+    private static void lane(byte[] b, int k, int n, int r) {
+        int w = 32 * r, o = k * 128 * r;
+        int[] x = new int[w], y = new int[w], v = new int[n * w], t = new int[16];
+        for (int i = 0; i < w; i++) x[i] = (b[o + i * 4] & 255) | (b[o + i * 4 + 1] & 255) << 8 | (b[o + i * 4 + 2] & 255) << 16 | b[o + i * 4 + 3] << 24;
+        for (int i = 0; i < n; i++) {
+            System.arraycopy(x, 0, v, i * w, w);
+            mix(x, y, t, r);
+            int[] s = x;
+            x = y;
+            y = s;
+        }
+        for (int i = 0; i < n; i++) {
+            int j = (x[w - 16] & (n - 1)) * w;
+            for (int q = 0; q < w; q++) x[q] ^= v[j + q];
+            mix(x, y, t, r);
+            int[] s = x;
+            x = y;
+            y = s;
+        }
+        for (int i = 0; i < w; i++) {
+            b[o + i * 4] = (byte) x[i];
+            b[o + i * 4 + 1] = (byte) (x[i] >>> 8);
+            b[o + i * 4 + 2] = (byte) (x[i] >>> 16);
+            b[o + i * 4 + 3] = (byte) (x[i] >>> 24);
         }
     }
 
