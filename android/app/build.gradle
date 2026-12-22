@@ -10,6 +10,8 @@ android {
         // GitHub sets VERSION_CODE to the build number, so every new APK installs as an update
         versionCode((System.getenv("VERSION_CODE") ?: "1") as Integer)
         versionName "1.0." + (System.getenv("VERSION_CODE") ?: "1")
+        // The text reader adds about 10 MB for every kind of processor. Phones with Android 11 or newer use this one.
+        ndk { abiFilters(System.getenv("PHONE_TEST") ? 'x86_64' : 'arm64-v8a') }
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
             ignoreAssetsPattern = '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
@@ -55,6 +57,7 @@ dependencies {
     implementation "androidx.coordinatorlayout:coordinatorlayout:$androidxCoordinatorLayoutVersion"
     implementation "androidx.core:core-splashscreen:$coreSplashScreenVersion"
     implementation "androidx.exifinterface:exifinterface:1.4.1"
+    implementation "com.google.mlkit:text-recognition:16.0.1"   // reads words in pictures, on the phone
     implementation project(':capacitor-android')
 }
 

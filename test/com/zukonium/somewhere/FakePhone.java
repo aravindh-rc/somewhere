@@ -13,7 +13,7 @@ public class FakePhone {
     static String d(String s) { return new String(Base64.getDecoder().decode(s), StandardCharsets.UTF_8); }
     interface Each { String go(String[] a) throws Exception; }
     public static void main(String[] a) throws Exception {
-        File root = new File(a[0]), web = new File(a[1]), priv = new File(a[2]); priv.mkdirs(); FileCore c = new FileCore(root); SafeCore v = new SafeCore(root, 8); final byte[][] kept = new byte[1][]; HttpServer s = HttpServer.create(new InetSocketAddress(Integer.parseInt(a[3])), 0); s.setExecutor(java.util.concurrent.Executors.newFixedThreadPool(8));
+        File root = new File(a[0]), web = new File(a[1]), priv = new File(a[2]); priv.mkdirs(); FileCore c = new FileCore(root); SafeCore v = new SafeCore(root, 8); WordsCore wc = new WordsCore(new File(priv, "words")); final byte[][] kept = new byte[1][]; HttpServer s = HttpServer.create(new InetSocketAddress(Integer.parseInt(a[3])), 0); s.setExecutor(java.util.concurrent.Executors.newFixedThreadPool(8));
         final List<FileCore.Entry>[] last = new List[] { new ArrayList<>() };
         s.createContext("/", x -> {
             String p = x.getRequestURI().getPath(), q = x.getRequestURI().getRawQuery(); byte[] out; int code = 200; String type = "application/json";
@@ -39,6 +39,10 @@ public class FakePhone {
                         case "loadNotes": { File n = new File(priv, "notes"); r = "{\"text\":" + j(n.exists() ? new String(Files.readAllBytes(n.toPath()), StandardCharsets.UTF_8) : "") + "}"; break; }
                         case "saveNotes": Files.write(new File(priv, "notes").toPath(), f[0].getBytes(StandardCharsets.UTF_8)); r = "{}"; break;
                         case "study": { Map<String, String> m = c.duplicates(last[0], new HashMap<>(), FileCore.QUIET); StringBuilder b = new StringBuilder(); for (FileCore.Entry e : last[0]) if (m.containsKey(e.path)) b.append(e.path + "\t" + e.size + "\t" + e.time + "\t" + m.get(e.path) + "\t-\t0\n"); Files.write(new File(priv, "looks").toPath(), b.toString().getBytes(StandardCharsets.UTF_8)); r = "{}"; break; }
+                        case "wordsState": r = "{\"done\":0,\"total\":0}"; break;
+                        case "words": { List<FileCore.Entry> l = wc.todo(last[0]); for (FileCore.Entry e : l) wc.add(e.path, e.size, e.time, seen(e.path, () -> new FileInputStream(c.at(e.path)))); r = "{\"done\":" + l.size() + ",\"total\":" + l.size() + ",\"end\":true}"; break; }
+                        case "wordsFind": { StringBuilder b = new StringBuilder(); for (WordsCore.Hit h : wc.search(f[0], 2000)) b.append(b.length() > 0 ? "," : "").append("[" + j(h.path) + "," + h.page + "," + j(h.text) + "]"); r = "{\"items\":[" + b + "]}"; break; }
+                        case "wordsRead": r = "{\"text\":" + j(f[0].startsWith("safe:") ? seen(v.item(f[0].substring(5)).name, () -> v.read(f[0].substring(5)).stream()) : seen(f[0], () -> new FileInputStream(c.at(f[0])))) + "}"; break;
                         case "safeState": r = "{\"exists\":" + v.exists() + ",\"open\":" + v.isOpen() + "}"; break;
                         case "safeOpen": if (f[1].equals("true")) v.create(f[0]); else v.open(f[0]); r = "{}"; break;
                         case "safeKeep": kept[0] = v.key(); r = "{}"; break;
@@ -61,6 +65,8 @@ public class FakePhone {
         });
         s.start(); System.out.println("ready");
     }
+    /** Pictures can't be read here, so their names tell what is in them. */
+    static String seen(String path, WordsCore.Open o) throws IOException { String n = path.substring(path.lastIndexOf('/') + 1); return WordsCore.kind(n).matches("picture|pdf") ? n.startsWith("Screenshot_1") ? "TNEB Electricity Bill\nAmount due Rs 1,240" : n.equals("manual.pdf") ? "First page\fSecond page about brakes" : "" : WordsCore.read(n, o); }
     static String told(FileCore c, File f) { return "\"path\":" + j(c.rel(f)) + ",\"size\":" + f.length() + ",\"time\":" + f.lastModified(); }
     static String each(List<String[]> rows, Each e) { StringBuilder b = new StringBuilder("{\"items\":["); for (String[] r : rows) { if (b.length() > 10) b.append(','); try { b.append("{\"ok\":true," + e.go(r) + "}"); } catch (Exception x) { b.append("{\"ok\":false,\"error\":" + j("" + x.getMessage()) + "}"); } } return b + "]}"; }
 }

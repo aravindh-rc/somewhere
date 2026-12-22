@@ -32,7 +32,7 @@ const Phone = (() => {
     P, ext, get info() { return info; }, get busy() { return busy; }, get looking() { return looks; }, get age() { return Date.now() - scanned; },
     nid: () => ++seq, typeOf, sourceOf,
     async start(state, handlers) {
-      S = state; on = handlers; P.addListener('progress', e => busy && on.progress(e)); P.addListener('study', e => { looks = e.end ? null : e; if (e.end || e.done) me.readLooks(); on.study(); });
+      S = state; on = handlers; P.addListener('progress', e => busy && on.progress(e)); P.addListener('words', e => { Object.assign(me.words, e); on.words?.(); }); me.words.state().catch(() => {}); P.addListener('study', e => { looks = e.end ? null : e; if (e.end || e.done) me.readLooks(); on.study(); });
       let notes = {}; try { notes = JSON.parse((await P.loadNotes()).text || '{}'); } catch {} S.memo = notes.files || {}; if (notes.marks) S.marks = notes.marks; if (notes.me) S.me = { ...S.me, ...notes.me }; return me.refreshInfo();
     },
     async refreshInfo() { info = await P.info(); return info; },
@@ -68,6 +68,11 @@ const Phone = (() => {
     settled: () => busy ? new Promise(r => idle.push(r)) : Promise.resolve(),
     // files on their way out: not listed again if the storage is read before they are erased
     keepOut(fs) { out0 = new Set((fs || []).map(f => f.box || f.at)); },
+    /* ---- words inside files ---- */
+    words: {
+      done: 0, total: 0, on: true, async state(on) { Object.assign(me.words, await P.wordsState(on == null ? {} : { on })); return me.words; }, find: async q => (await P.wordsFind({ q })).items, read: async f => { await me.settled(); return (await P.wordsRead({ path: me.where(f) })).text; },
+      lines: async blob => (await P.wordsLines({ data: await b64(blob) })).lines
+    },
     /* ---- safe folder ---- */
     // Files inside it have f.vault, and f.sid once they are locked. They are in the list only while the folder is on screen.
     safe: {
@@ -102,7 +107,8 @@ const Phone = (() => {
   let late = 0; const rescanSoon = async () => { late = 1; };
   const settle = (f, r) => { const [p, n] = cut(r.path), a = f.was; if (f.p === a[0] && f.n === a[1]) { f.p = p; f.n = n; } f.at = r.path; if (r.size != null) f.s = r.size; if (r.time) f.d = r.time; f.box = f.sid = null; f.from = null; };
   const revert = f => { if (f.sid) f.vault = 1; else if (f.vault && f.at) f.vault = 0; else if (f.box) { f.bin = f.bin || Date.now(); } else if (f.at) { [f.p, f.n] = cut(f.at); f.bin = null; } else S.files = S.files.filter(x => x !== f); };
-  async function write(f) { const id = Math.random().toString(36).slice(2, 12), size = 3 * 262144; let r; for (let o = 0; o < f.blob.size || o === 0; o += size) { const b = f.blob.slice(o, o + size), data = await new Promise((ok, no) => { const fr = new FileReader(); fr.onload = () => ok(String(fr.result).split(',')[1] || ''); fr.onerror = no; fr.readAsDataURL(b); }); r = await P.write({ id, data, first: o === 0, last: o + size >= f.blob.size, dir: f.p, name: f.n }); } return r; }
+  const b64 = b => new Promise((ok, no) => { const fr = new FileReader(); fr.onload = () => ok(String(fr.result).split(',')[1] || ''); fr.onerror = no; fr.readAsDataURL(b); });
+  async function write(f) { const id = Math.random().toString(36).slice(2, 12), size = 3 * 262144; let r; for (let o = 0; o < f.blob.size || o === 0; o += size) { const b = f.blob.slice(o, o + size), data = await b64(b); r = await P.write({ id, data, first: o === 0, last: o + size >= f.blob.size, dir: f.p, name: f.n }); } return r; }
   async function pump() {
     busy = true; on.work(true);
     try {

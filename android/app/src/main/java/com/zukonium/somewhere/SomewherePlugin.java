@@ -62,6 +62,8 @@ public class SomewherePlugin extends Plugin {
     private FileCore core;
     private Pictures pictures;
     private SafeDoor door;
+    private TextFinder words;
+    private final ExecutorService asks = Executors.newFixedThreadPool(2);
     private volatile List<FileCore.Entry> last = Collections.emptyList();
     private volatile int studyRun = 0;
     private long lastTick = 0;
@@ -73,6 +75,15 @@ public class SomewherePlugin extends Plugin {
         door.shown = false;
         pictures = new Pictures(getContext(), core, door);
         study.execute(pictures::trim);
+        words = TextFinder.get(getContext());
+        words.told = (d, t, e) -> {
+            JSObject o = new JSObject();
+            o.put("done", d);
+            o.put("total", t);
+            o.put("end", e);
+            notifyListeners("words", o);
+        };
+        WordsJob.plan(getContext());
         PlayerService.listener = s -> notifyListeners("sound", s);
         getBridge().setWebViewClient(
             new BridgeWebViewClient(getBridge()) {
@@ -87,11 +98,13 @@ public class SomewherePlugin extends Plugin {
 
     @Override
     protected void handleOnResume() {
+        words.show(true);
         if (!door.shown) secret(false);
     }
 
     @Override
     protected void handleOnStop() {
+        words.show(false);
         hideSafe();
         work.execute(door.core::lock); // waits for files that are being moved in or out right now
     }
@@ -103,6 +116,9 @@ public class SomewherePlugin extends Plugin {
         study.execute(pictures::closeBook);
         work.shutdown();
         study.shutdown();
+        words.told = null;
+        words.show(false);
+        asks.shutdown();
     }
 
     private interface Job {
@@ -247,6 +263,11 @@ public class SomewherePlugin extends Plugin {
                 out.put(r);
                 tick(i + 1, in.length());
             }
+            try {
+                words.core.tidy();
+            } catch (IOException e) {
+                /* tidied with the next change */
+            }
             JSObject o = new JSObject();
             o.put("items", out);
             call.resolve(o);
@@ -266,6 +287,7 @@ public class SomewherePlugin extends Plugin {
         each(call, (o, i, n) -> {
             File a = core.at(o.getString("from")), b = core.move(a, core.at(o.getString("dir")), o.getString("name"));
             announce(java.util.Arrays.asList(a.getPath(), b.getPath()));
+            words.core.moved(o.getString("from"), core.rel(b));
             return told(b);
         });
     }
@@ -307,6 +329,7 @@ public class SomewherePlugin extends Plugin {
             else {
                 File f = core.at(o.getString("from"));
                 core.erase(f);
+                words.core.forget(o.getString("from"));
                 announce(Collections.singletonList(f.getPath()));
             }
             return new JSObject();
@@ -326,6 +349,8 @@ public class SomewherePlugin extends Plugin {
         run(call, () -> {
             String a = call.getString("from"), b = call.getString("to");
             core.renameDir(a, b);
+            words.core.movedDir(a, b);
+            words.core.tidy();
             List<String> l = new ArrayList<>();
             for (FileCore.Entry e : last) if (e.path.startsWith(a + "/")) {
                 l.add(core.at(e.path).getPath());
@@ -574,6 +599,58 @@ public class SomewherePlugin extends Plugin {
         go(call, Intent.createChooser(i, null), "Nothing on this phone can receive these files");
     }
 
+    /* ---------- words inside files ---------- */
+
+    private void ask(PluginCall call, Job job) {
+        asks.execute(() -> {
+            try {
+                job.run();
+            } catch (Exception | OutOfMemoryError e) {
+                call.reject(say(e));
+            }
+        });
+    }
+
+    @PluginMethod
+    public void wordsState(PluginCall call) {
+        if (call.getData().has("on")) words.turn(Boolean.TRUE.equals(call.getBoolean("on")));
+        JSObject o = new JSObject();
+        o.put("on", words.on());
+        o.put("done", words.done);
+        o.put("total", words.total);
+        call.resolve(o);
+    }
+
+    @PluginMethod
+    public void wordsFind(PluginCall call) {
+        ask(call, () -> {
+            JSONArray l = new JSONArray();
+            if (words.on()) for (WordsCore.Hit h : words.core.search(call.getString("q", ""), 2000)) l.put(new JSONArray().put(h.path).put(h.page).put(h.text));
+            JSObject o = new JSObject();
+            o.put("items", l);
+            call.resolve(o);
+        });
+    }
+
+    @PluginMethod
+    public void wordsRead(PluginCall call) {
+        ask(call, () -> {
+            JSObject o = new JSObject();
+            o.put("text", words.now(call.getString("path", ""), door));
+            call.resolve(o);
+        });
+    }
+
+    /** Where the words are on a scanned page, to put them into its PDF. */
+    @PluginMethod
+    public void wordsLines(PluginCall call) {
+        ask(call, () -> {
+            JSObject o = new JSObject();
+            o.put("lines", words.lines(Base64.decode(call.getString("data", ""), Base64.DEFAULT)));
+            call.resolve(o);
+        });
+    }
+
     /* ---------- safe folder ---------- */
 
     private void hideSafe() {
@@ -706,6 +783,7 @@ public class SomewherePlugin extends Plugin {
             pictures.forget(f);
             SafeCore.Item x = door.core.put(f, from, o.optString("note"), (d, t) -> tick(i * 1000L + (t == 0 ? 0 : d * 1000 / t), n * 1000L));
             pictures.forget(f);
+            words.core.forget(from);
             announce(Collections.singletonList(f.getPath()));
             JSObject r = new JSObject();
             r.put("id", x.id);
@@ -844,6 +922,7 @@ public class SomewherePlugin extends Plugin {
         study.execute(() -> {
             try {
                 study(run, all);
+                if (run == studyRun) words.look(all);
             } catch (Exception | OutOfMemoryError e) {
                 told(run, 1, 1, true);
             }

@@ -151,13 +151,13 @@ document.addEventListener('visibilitychange', () => { const v = V?.vid; if (!v) 
 /* ---------- PDFs ---------- */
 let D = null; const read = $('#read');
 const page = (t, inner, foot = '') => { const was = read.className === 'on', h = `<div class="rd"><div class="et"><button class="ic" data-a="rclose" aria-label="Close">${I.x}</button><p>${esc(t)}</p><button class="ic" data-a="rmenu" aria-label="More">${I.more}</button></div>${inner}${foot}</div>`; read.className = 'on'; if (was) Motion.scene(read, h, 0, 1); else { read.innerHTML = h; Motion.rise(read); } };
-App.pdf = async f => {
+App.pdf = async (f, at = 0) => {
   const me = D = { f, z: 1 }; page(f.n, `<div class="fin"><span style="width:90px">${App.sun('ok')}</span></div>`); await Phone.settled(); let i; try { i = await Phone.P.pdf({ path: Phone.where(f) }); } catch (e) { if (D === me) page(f.n, `<div class="fin"><span style="width:90px">${App.sun('hmm')}</span><h2>${esc(e.message)}</h2><button class="btn go" data-a="rother">Open with another app</button></div>`); return; }
   if (D !== me) return; me.n = i.pages; page(f.n, `<div class="pp2" id="pp" tabindex="0" aria-label="Pages"><div class="ps">${Array.from({ length: i.pages }, (_, k) => `<div class="pg" data-n="${k}" style="aspect-ratio:${i.w}/${i.h}"></div>`).join('')}</div></div><span class="pn" id="pn">1 of ${i.pages}</span>`);
   const p = $('#pp'), inner = p.firstElementChild, all = [...inner.children]; const res = () => Math.min(2400, Math.ceil(p.clientWidth * me.z * Math.min(3, devicePixelRatio) / 400) * 400);
   const load = e => { const w = res(); if (+e.dataset.w >= w) return; e.dataset.w = w; const im = new Image(); im.alt = `Page ${+e.dataset.n + 1}`; im.src = Phone.page(f, e.dataset.n, w); im.decode().then(() => { if (!e.dataset.w) return; e.style.aspectRatio = `${im.naturalWidth}/${im.naturalHeight}`; e.replaceChildren(im); }, () => {}); };
   const near = new Set(), io = new IntersectionObserver(l => l.forEach(x => { const e = x.target; if (x.isIntersecting) { near.add(e); load(e); } else { near.delete(e); delete e.dataset.w; e.replaceChildren(); } }), { root: p, rootMargin: '120% 60%' }); all.forEach(e => io.observe(e)); me.io = io;
-  let st = 0; const count = () => { const y = p.getBoundingClientRect().top + p.clientHeight * .4; let a = 0, b = all.length - 1; while (a < b) { const m = (a + b) >> 1; all[m].getBoundingClientRect().bottom < y ? a = m + 1 : b = m; } const c = $('#pn'); if (c) { c.textContent = `${a + 1} of ${all.length}`; c.classList.add('on'); clearTimeout(st); st = setTimeout(() => c.classList.remove('on'), 1400); } }; p.addEventListener('scroll', count, { passive: true }); count();
+  let st = 0; const count = () => { const y = p.getBoundingClientRect().top + p.clientHeight * .4; let a = 0, b = all.length - 1; while (a < b) { const m = (a + b) >> 1; all[m].getBoundingClientRect().bottom < y ? a = m + 1 : b = m; } const c = $('#pn'); if (c) { c.textContent = `${a + 1} of ${all.length}`; c.classList.add('on'); clearTimeout(st); st = setTimeout(() => c.classList.remove('on'), 1400); } }; p.addEventListener('scroll', count, { passive: true }); if (at > 0 && all[at]) p.scrollTop = all[at].offsetTop - inner.offsetTop; count();
   // Pinch: the pages stretch with your fingers, then are drawn again sharply at the new size
   const zoom = (z, x, y) => { z = clamp(z, 1, 5); const k = z / me.z, l = (p.scrollLeft + x) * k - x, t = (p.scrollTop + y) * k - y; me.z = z; inner.style.width = z * 100 + '%'; p.scrollLeft = l; p.scrollTop = t; near.forEach(load); };
   let q = null; const two = e => { const b = p.getBoundingClientRect(), [a, c] = e.touches; return [(a.clientX + c.clientX) / 2 - b.left, (a.clientY + c.clientY) / 2 - b.top, Math.hypot(a.clientX - c.clientX, a.clientY - c.clientY)]; };
@@ -173,10 +173,16 @@ App.zip = async f => {
   if (D !== me) return; const n = l.length;
   page(f.n, `<div class="pp2 zl"><p class="sm">${n ? `${pl(n, 'file')} inside, ${size(l.reduce((s, x) => s + Math.max(0, x[1]), 0))} when extracted` : App.isPhone ? 'This zip is empty.' : 'This sample zip has no contents.'}</p>${l.slice(0, 600).map(([p, s]) => { const i = p.lastIndexOf('/'); return `<div class="item"><span class="th">${App.ficon(p.slice(i + 1))}</span><span><b>${esc(p.slice(i + 1))}</b><small>${[i > 0 ? esc(p.slice(0, i)) : '', s >= 0 ? size(s) : ''].filter(Boolean).join(', ')}</small></span></div>`; }).join('')}${n > 600 ? `<p class="sm">And ${(n - 600).toLocaleString('en-IN')} more.</p>` : ''}</div>`, n && !f.bin && !f.vault ? `<div class="stick"><button class="btn go" data-a="rextract">${I.zip}Extract here</button></div>` : '');
 };
+/* ---------- the words in a file, to copy ---------- */
+App.text = async f => {
+  const back = D && D.f === f && !D.text && Phone ? f : null; D?.io?.disconnect(); const me = D = { f, text: 1, back }, say = (face, t, more = '') => page(f.n, `<div class="fin"><span style="width:90px">${App.sun(face)}</span><h2>${t}</h2>${more}</div>`); say('ok', 'Reading');
+  let t; try { t = await App.Words.read(f); } catch (e) { if (D === me) say('hmm', esc(e.message)); return; } if (D !== me) return; if (!t) return say('hmm', 'I found no words in it', '<p class="sm">I read printed English best. Handwriting and Tamil don’t work yet.</p>');
+  me.t = t.replaceAll('\f', '\n\n'); const l = t.split('\f'); page(f.n, `<div class="pp2 tx" tabindex="0">${l.map((x, i) => (l.length > 1 ? `<h2>${i + 1}</h2>` : '') + `<p>${esc(x)}</p>`).join('')}</div>`, `<div class="stick"><button class="btn go" data-a="tcopy">${I.copy}Copy all</button></div>`);
+};
 const closeRead = () => { D?.io?.disconnect(); D = null; Motion.bye(read); read.className = ''; read.innerHTML = ''; };
-Object.assign(A, { rclose: closeRead, rmenu() { const f = D.f; if (f.bin) return toast('Restore this file first'); menu(f); }, rother() { A.launch(D.f, true); }, rextract() { const f = D.f; closeRead(); A.unzip(f.id); } });
+Object.assign(A, { rclose() { const b = D?.back; b ? App.pdf(b) : closeRead(); }, async tcopy() { try { Phone ? await Phone.P.clip({ text: D.t }) : await navigator.clipboard.writeText(D.t); toast('Text copied'); } catch { toast('Copying is blocked here'); } }, rmenu() { const f = D.f; if (f.bin) return toast('Restore this file first'); menu(f); }, rother() { A.launch(D.f, true); }, rextract() { const f = D.f; closeRead(); A.unzip(f.id); } });
 const menu = f => App.menu([f.id]);
 // Anything open on top of the lists: the PDF or zip page, or the audio player
-App.leaf = () => { if (D) { closeRead(); return true; } return App.sound.close(); };
+App.leaf = () => { if (D) { A.rclose(); return true; } return App.sound.close(); };
 App.busyLeaf = () => !!D || App.sound.showing; App.leafFile = () => D?.f; App.leafDone = () => { if (D && !F(D.f.id)) closeRead(); };
 }

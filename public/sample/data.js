@@ -32,3 +32,10 @@ function sampleFiles() {
   ].forEach(([n, t, mb, ago, p, x]) => out.push({ id: id++, n, t, s: mb * MB, d: T - ago * DAY + 8 * 36e5, src: p, p, m: [], rev: 'keep', hd: 1, ...x }));
   return out;
 }
+
+// What the phone would read in these pictures and documents
+function sampleWords(f) {
+  const t = { bill: 'Green Leaf Stores\nTax invoice\nRice 5 kg 420.00\nMilk 64.00\nTotal Rs 1,240.00\nThank you, visit again', bill2: 'Hardware mart\nInvoice 2291\nPaint brush 180.00\nTotal Rs 860.00', board: 'Team meeting\nMonday 10 am\nPlan, build, test', pay: 'Payment successful\nPaid to Green Leaf Stores\nRs 1,240', chat: 'See you at the beach at five?\nYes, bring the tickets', code: 'function hello() {\n  return "world";\n}', map: 'White Town\n12 min, 3.2 km', shop: 'Running shoes\nDeal of the day\nAdd to cart', alert: 'Your parcel arrives tomorrow' };
+  const d = { 'Electricity bill.pdf': 'Electricity bill\nUnits used 212\nAmount due Rs 1,085\nPay before 28 December', 'Supply chain notes.pdf': 'Supply chain notes\nSafety stock and reorder point\nThe bullwhip effect', 'Monthly budget.xlsx': 'Rent\nGroceries\nPetrol\nSavings', 'Scooter insurance.pdf': 'Two wheeler policy\nValid until 14 March' };
+  return f.t === 'image' ? t[f.art?.[0]] || '' : d[f.n] || '';
+}

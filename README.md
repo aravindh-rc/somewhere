@@ -81,3 +81,9 @@ npm run android:sync   # needs Node 24
 ## Safe folder
 
 Files you move there are locked with AES-256-GCM in a hidden folder, `.somewhere-safe`, on the phone's own storage. The key is locked with your 6-digit PIN (scrypt), and with your fingerprint if you turn that on. The original is deleted only after the locked copy has been read back and matches. The files survive an uninstall, and the PIN opens them again in a new install. Nobody can recover a forgotten PIN. See `SafeCore.java` and `test/SafeCoreTest.java`.
+
+## Words inside files
+
+The app reads printed English in photos, screenshots, scans and PDFs with ML Kit's on-device text reader, and reads text and Office files itself. The words are kept in the app's private storage, outside Android's backup, and are deleted when the file is deleted or goes into the safe folder. ML Kit's usage reporting is taken out, and the app has no internet permission. See `TextFinder.java` and `WordsCore.java`.
+
+The APK is for 64-bit ARM phones (arm64-v8a).
