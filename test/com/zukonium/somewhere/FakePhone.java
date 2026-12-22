@@ -1,0 +1,52 @@
+package com.zukonium.somewhere;
+
+import com.sun.net.httpserver.HttpServer;
+import java.io.*;
+import java.net.*;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.*;
+import java.util.*;
+
+/** A stand-in for the phone: the real FileCore behind a tiny web server, so the screens can be tested in a browser. */
+public class FakePhone {
+    static String j(String s) { StringBuilder b = new StringBuilder(); FileCore.quote(b, s); return b.toString(); }
+    static String d(String s) { return new String(Base64.getDecoder().decode(s), StandardCharsets.UTF_8); }
+    interface Each { String go(String[] a) throws Exception; }
+    public static void main(String[] a) throws Exception {
+        File root = new File(a[0]), web = new File(a[1]), priv = new File(a[2]); priv.mkdirs(); FileCore c = new FileCore(root); HttpServer s = HttpServer.create(new InetSocketAddress(Integer.parseInt(a[3])), 0); s.setExecutor(java.util.concurrent.Executors.newFixedThreadPool(8));
+        final List<FileCore.Entry>[] last = new List[] { new ArrayList<>() };
+        s.createContext("/", x -> {
+            String p = x.getRequestURI().getPath(), q = x.getRequestURI().getRawQuery(); byte[] out; int code = 200; String type = "application/json";
+            try {
+                if (p.startsWith("/api/")) {
+                    List<String[]> rows = new ArrayList<>(); String body = new String(x.getRequestBody().readAllBytes(), StandardCharsets.UTF_8); for (String l : body.split("\n")) if (!l.isEmpty()) { String[] r = l.split("\t", -1); for (int i = 0; i < r.length; i++) r[i] = d(r[i]); rows.add(r); }
+                    String[] f = rows.isEmpty() ? new String[0] : rows.get(0); String r;
+                    synchronized (c) { switch (p.substring(5)) {
+                        case "scan": try (Writer w = new OutputStreamWriter(new FileOutputStream(new File(priv, "scan")), "UTF-8")) { last[0] = c.scan(w); } r = "{\"bins\":" + c.bins() + "}"; break;
+                        case "move": r = each(rows, i -> told(c, c.move(c.at(i[0]), c.at(i[1]), i[2]))); break;
+                        case "copy": r = each(rows, i -> told(c, c.copy(c.at(i[0]), c.at(i[1]), i[2], FileCore.QUIET))); break;
+                        case "bin": r = each(rows, i -> "\"id\":" + j(c.bin(c.at(i[0])))); break;
+                        case "restore": r = each(rows, i -> told(c, c.restore(i[3], c.at(i[1]), i[2]))); break;
+                        case "erase": r = each(rows, i -> { if (!i[3].isEmpty()) c.eraseBinned(i[3]); else c.erase(c.at(i[0])); return "\"x\":1"; }); break;
+                        case "makeDir": c.makeDir(f[0]); r = "{}"; break;
+                        case "renameDir": c.renameDir(f[0], f[1]); r = "{}"; break;
+                        case "removeDir": r = "{\"gone\":" + c.removeEmpty(c.at(f[0])) + "}"; break;
+                        case "zip": { List<File> l = new ArrayList<>(); List<String> n = new ArrayList<>(); for (String[] i : rows.subList(1, rows.size())) { l.add(c.at(i[0])); n.add(i[4]); } r = "{" + told(c, c.zip(l, n, c.at(f[0]), f[1], FileCore.QUIET)) + "}"; break; }
+                        case "unzip": r = "{\"path\":" + j(c.rel(c.unzip(c.at(f[0]), c.at(f[0]).getParentFile(), FileCore.QUIET))) + "}"; break;
+                        case "write": { File t = new File(priv, "new-" + f[0]); try (FileOutputStream o = new FileOutputStream(t, !f[2].equals("true"))) { o.write(Base64.getDecoder().decode(f[1])); } r = f[3].equals("true") ? "{" + told(c, c.copy(t, c.at(f[4]), f[5], FileCore.QUIET)) + "}" : "{}"; break; }
+                        case "loadNotes": { File n = new File(priv, "notes"); r = "{\"text\":" + j(n.exists() ? new String(Files.readAllBytes(n.toPath()), StandardCharsets.UTF_8) : "") + "}"; break; }
+                        case "saveNotes": Files.write(new File(priv, "notes").toPath(), f[0].getBytes(StandardCharsets.UTF_8)); r = "{}"; break;
+                        case "study": { Map<String, String> m = c.duplicates(last[0], new HashMap<>(), FileCore.QUIET); StringBuilder b = new StringBuilder(); for (FileCore.Entry e : last[0]) if (m.containsKey(e.path)) b.append(e.path + "\t" + e.size + "\t" + e.time + "\t" + m.get(e.path) + "\t-\t0\n"); Files.write(new File(priv, "looks").toPath(), b.toString().getBytes(StandardCharsets.UTF_8)); r = "{}"; break; }
+                        default: throw new IOException("Unknown " + p);
+                    } }
+                    out = r.getBytes(StandardCharsets.UTF_8);
+                } else if (p.startsWith("/_sw/")) { File f = p.endsWith("scan") ? new File(priv, "scan") : p.endsWith("looks") ? new File(priv, "looks") : c.at(URLDecoder.decode(q.split("&")[0].substring(2), "UTF-8")); out = f.exists() ? Files.readAllBytes(f.toPath()) : new byte[0]; type = p.contains("thumb") || p.contains("view") ? "image/jpeg" : "application/json"; }
+                else { File f = new File(web, p.equals("/") ? "index.html" : p); out = Files.readAllBytes(f.toPath()); type = p.endsWith(".js") ? "text/javascript" : p.endsWith(".woff2") ? "font/woff2" : p.endsWith(".jpg") ? "image/jpeg" : "text/html"; }
+            } catch (Exception e) { code = p.startsWith("/api/") ? 500 : 404; out = String.valueOf(e.getMessage()).getBytes(StandardCharsets.UTF_8); }
+            x.getResponseHeaders().add("Content-Type", type); x.sendResponseHeaders(code, out.length == 0 ? -1 : out.length); if (out.length > 0) x.getResponseBody().write(out); x.close();
+        });
+        s.start(); System.out.println("ready");
+    }
+    static String told(FileCore c, File f) { return "\"path\":" + j(c.rel(f)) + ",\"size\":" + f.length() + ",\"time\":" + f.lastModified(); }
+    static String each(List<String[]> rows, Each e) { StringBuilder b = new StringBuilder("{\"items\":["); for (String[] r : rows) { if (b.length() > 10) b.append(','); try { b.append("{\"ok\":true," + e.go(r) + "}"); } catch (Exception x) { b.append("{\"ok\":false,\"error\":" + j("" + x.getMessage()) + "}"); } } return b + "]}"; }
+}

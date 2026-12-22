@@ -1,0 +1,87 @@
+# Builds the Somewhere APK and publishes it under Releases.
+# Runs on every push to main, or by hand: Actions → Android APK → Run workflow.
+name: Android APK
+
+on:
+  push:
+    branches: [main]
+    paths: ['public/**', 'android/**', 'tools/**', 'test/**', 'capacitor.config.json', 'package.json', 'package-lock.json', '.github/workflows/android.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: write # to publish the release
+
+concurrency:
+  group: android-apk
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24, cache: npm }
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 21 }
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Test the file handling
+        run: sh tools/test.sh
+
+      - name: Prepare the Android project
+        run: |
+          npm ci --no-audit --no-fund
+          npm run android:sync
+
+      - name: Prepare signing
+        id: sign
+        env:
+          SIGNING_KEY: ${{ secrets.SIGNING_KEY }}
+        run: |
+          if [ -z "$SIGNING_KEY" ]; then
+            echo "signed=no" >> "$GITHUB_OUTPUT"
+            echo "::warning::SIGNING_KEY is missing, so the APK is built but not published. See README, step 2."
+          else
+            sh tools/signing.sh
+            echo "signed=yes" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Build the APK
+        working-directory: android
+        env:
+          VERSION_CODE: ${{ github.run_number }}
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleRelease --no-daemon --stacktrace
+
+      - name: Name the APK
+        id: apk
+        run: |
+          NAME="somewhere-1.0.${{ github.run_number }}.apk"
+          cp "$(ls android/app/build/outputs/apk/release/*.apk | head -1)" "$NAME"
+          SIZE=$(du -h "$NAME" | cut -f1)
+          { echo "name=$NAME"; echo "size=$SIZE"; } >> "$GITHUB_OUTPUT"
+          echo "### $NAME, $SIZE" >> "$GITHUB_STEP_SUMMARY"
+          echo "APK: $NAME ($SIZE)"
+
+      - name: Publish the release
+        if: steps.sign.outputs.signed == 'yes'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.0.${{ github.run_number }}
+          name: Somewhere 1.0.${{ github.run_number }}
+          make_latest: true
+          files: ${{ steps.apk.outputs.name }}
+          body: |
+            **${{ steps.apk.outputs.name }}** (${{ steps.apk.outputs.size }}) for Android 11 or newer.
+
+            Install: open this page on your phone, tap the APK below, then open it. Allow "Install unknown apps" if asked.
+            Update: install the new APK over the old one. Your files and marks stay.
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.apk.outputs.name }}
+          path: ${{ steps.apk.outputs.name }}
+          retention-days: 14

@@ -1,0 +1,75 @@
+# Somewhere
+
+A calm file manager for Android. Files sort themselves, you review the day's photos, and nothing leaves your phone.
+
+Works on Android 11 or newer.
+
+## Get the app on your phone
+
+### 1. Make your signing key (once)
+
+Android only accepts an update if it is signed with the same key as the app you already have. You make that key once.
+
+1. Open the key page Claude gave you and tap **Make my key**.
+2. Tap **Save a copy** and keep the file somewhere private.
+3. Tap **Copy**.
+
+✅ You have a very long line of letters copied, and a backup file.
+
+> **Keep it private.** This repository is public. Never put the key in a file here, an issue or a chat.
+> **Don't lose it.** Without the key you can't update the app, only uninstall and start again.
+
+### 2. Give the key to GitHub (once)
+
+1. In this repository open **Settings → Secrets and variables → Actions**.
+2. Tap **New repository secret**.
+3. Name: `SIGNING_KEY`. Secret: paste the line. Tap **Add secret**.
+
+✅ `SIGNING_KEY` appears in the list. GitHub never shows its value again, not even to you.
+
+### 3. Build the APK
+
+1. Open **Actions → Android APK → Run workflow**.
+2. Wait for the green tick, about 5 minutes.
+
+✅ A new version appears under **Releases**.
+
+After this, every change to the app builds a new version by itself.
+
+### 4. Install
+
+1. On your phone, open **Releases** and tap the `.apk` file.
+2. Open it. If Android asks, allow your browser to install apps.
+3. Open Somewhere, tap the button on the welcome screen, and turn on **Allow access to manage all files**.
+
+✅ Your library appears.
+
+## When something goes wrong
+
+| What you see | What to do |
+| --- | --- |
+| The build is green but nothing is in Releases | `SIGNING_KEY` is missing. Do step 2, then step 3. |
+| "SIGNING_KEY isn't complete" | Part of the line was missed when copying. Delete the secret and add it again. |
+| "App not installed" | The installed app was signed with a different key. Bin or marks kept only in the app go when you uninstall, so empty or restore the bin first. |
+| No files appear | Phone **Settings → Apps → Somewhere → All files access** must be on. |
+
+## Good to know
+
+- **The bin** is a hidden folder, `.somewhere-bin`, on your phone's storage. Files there still take up space until you delete them forever.
+- **Other apps' private folders** (`Android/data`) are closed to every app by Android itself. **Clean** can ask Android to clear app caches.
+- **Nothing is overwritten.** If a name is taken, the new file gets a number.
+
+## For developers
+
+| Folder | What is inside |
+| --- | --- |
+| `public/` | The screens. Open `public/index.html` through any local web server to try it with sample files. |
+| `android/` | The phone side, in Java. `FileCore.java` does all file work and has no Android code, so it is easy to test. |
+| `tools/` | `build-web.mjs` prepares the screens for the APK, `signing.sh` prepares signing, `test.sh` tests the file handling. |
+| `test/` | File tests, screen tests and `phone.mjs`, which drives the app on a virtual phone. |
+
+```sh
+npm ci
+npm test               # file handling, needs Java 21
+npm run android:sync   # needs Node 24
+```

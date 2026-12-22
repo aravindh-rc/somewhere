@@ -1,0 +1,9 @@
+{
+  "appId": "com.zukonium.somewhere",
+  "appName": "Somewhere",
+  "webDir": "dist",
+  "android": { "backgroundColor": "#F8FBF8" },
+  "plugins": {
+    "SystemBars": { "insetsHandling": "native", "initialViewportFitValueHint": "cover", "style": "DEFAULT" }
+  }
+}

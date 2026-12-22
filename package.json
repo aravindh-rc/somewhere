@@ -1,0 +1,18 @@
+{
+  "name": "somewhere",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Somewhere: a calm file manager for Android. Screens in public/, phone side in android/.",
+  "scripts": {
+    "web": "node tools/build-web.mjs",
+    "android:sync": "node tools/build-web.mjs && npx cap sync android",
+    "test": "sh tools/test.sh"
+  },
+  "dependencies": {
+    "@capacitor/android": "^9.1.1",
+    "@capacitor/core": "^9.1.1"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "^9.1.1"
+  }
+}

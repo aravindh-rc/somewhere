@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Somewhere</string>
+    <string name="title_activity_main">Somewhere</string>
+    <string name="package_name">com.zukonium.somewhere</string>
+    <string name="custom_url_scheme">com.zukonium.somewhere</string>
+</resources>

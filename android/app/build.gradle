@@ -1,0 +1,53 @@
+apply plugin: 'com.android.application'
+
+android {
+    namespace = "com.zukonium.somewhere"
+    compileSdk = rootProject.ext.compileSdkVersion
+    defaultConfig {
+        applicationId "com.zukonium.somewhere"
+        minSdkVersion rootProject.ext.minSdkVersion   // Android 11: the first with "All files access"
+        targetSdkVersion rootProject.ext.targetSdkVersion
+        // GitHub sets VERSION_CODE to the build number, so every new APK installs as an update
+        versionCode((System.getenv("VERSION_CODE") ?: "1") as Integer)
+        versionName "1.0." + (System.getenv("VERSION_CODE") ?: "1")
+        testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
+        aaptOptions {
+            ignoreAssetsPattern = '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
+        }
+    }
+    // The signing key is never in this repository. GitHub rebuilds it from the SIGNING_KEY secret
+    // for the length of one build (tools/signing.sh) and passes its place in KEYSTORE_FILE.
+    def keyFile = System.getenv("KEYSTORE_FILE")
+    signingConfigs {
+        release {
+            if (keyFile) {
+                storeFile file(keyFile)
+                storeType "pkcs12"
+                storePassword System.getenv("KEYSTORE_PASS")
+                keyAlias "somewhere"
+                keyPassword System.getenv("KEYSTORE_PASS")
+            }
+        }
+    }
+    buildTypes {
+        release {
+            minifyEnabled true
+            shrinkResources true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+            signingConfig keyFile ? signingConfigs.release : signingConfigs.debug
+        }
+    }
+    packaging {
+        resources { excludes += ['META-INF/*.version', 'META-INF/*.kotlin_module', 'kotlin/**', 'DebugProbesKt.bin'] }
+    }
+}
+
+dependencies {
+    implementation "androidx.appcompat:appcompat:$androidxAppCompatVersion"
+    implementation "androidx.coordinatorlayout:coordinatorlayout:$androidxCoordinatorLayoutVersion"
+    implementation "androidx.core:core-splashscreen:$coreSplashScreenVersion"
+    implementation "androidx.exifinterface:exifinterface:1.4.1"
+    implementation project(':capacitor-android')
+}
+
+apply from: 'capacitor.build.gradle'

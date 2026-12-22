@@ -1,0 +1,267 @@
+package com.zukonium.somewhere;
+
+import android.content.Context;
+import android.content.pm.ApplicationInfo;
+import android.content.pm.PackageInfo;
+import android.content.pm.PackageManager;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.graphics.Canvas;
+import android.graphics.Color;
+import android.graphics.ImageDecoder;
+import android.graphics.drawable.Drawable;
+import android.graphics.pdf.PdfRenderer;
+import android.media.ThumbnailUtils;
+import android.net.Uri;
+import android.os.ParcelFileDescriptor;
+import android.util.Size;
+import android.webkit.MimeTypeMap;
+import android.webkit.WebResourceRequest;
+import android.webkit.WebResourceResponse;
+import java.io.ByteArrayInputStream;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.util.Arrays;
+import java.util.HashMap;
+import java.util.Locale;
+import java.util.Map;
+import java.util.concurrent.Semaphore;
+
+/** Serves small previews and screen-sized photos to the app's own pages, at https://localhost/_sw/... */
+final class Pictures {
+
+    private final Context context;
+    private final FileCore core;
+    private final File cache;
+    private final Semaphore slots = new Semaphore(4);
+
+    Pictures(Context context, FileCore core) {
+        this.context = context;
+        this.core = core;
+        this.cache = new File(context.getCacheDir(), "pictures");
+        this.cache.mkdirs();
+    }
+
+    WebResourceResponse answer(WebResourceRequest request) {
+        Uri u = request.getUrl();
+        String path = u.getPath();
+        if (!"localhost".equals(u.getHost()) || path == null || !path.startsWith("/_sw/")) return null;
+        String what = path.substring(5);
+        if (what.equals("scan")) return reply("application/json", new Later(() -> new File(context.getCacheDir(), "scan.json")));
+        if (what.equals("looks")) return reply("text/plain", new Later(() -> new File(context.getFilesDir(), "looks.tsv")));
+        String p = u.getQueryParameter("p");
+        if (p == null) return reply("text/plain", new ByteArrayInputStream(new byte[0]));
+        if (what.equals("thumb")) return reply("image/jpeg", new Later(() -> thumb(core.at(p))));
+        if (what.equals("view")) return reply(asIs(p) ? mime(p) : "image/jpeg", new Later(() -> view(core.at(p))));
+        return reply("text/plain", new ByteArrayInputStream(new byte[0]));
+    }
+
+    private static WebResourceResponse reply(String mime, InputStream body) {
+        Map<String, String> h = new HashMap<>();
+        h.put("Cache-Control", mime.startsWith("image/") ? "private, max-age=86400" : "no-store");
+        return new WebResourceResponse(mime, mime.startsWith("image/") ? null : "utf-8", 200, "OK", h, body);
+    }
+
+    static String mime(String name) {
+        int dot = name.lastIndexOf('.');
+        String m = dot < 0 ? null : MimeTypeMap.getSingleton().getMimeTypeFromExtension(name.substring(dot + 1).toLowerCase(Locale.ROOT));
+        return m == null ? "application/octet-stream" : m;
+    }
+
+    private static String ext(String n) {
+        int dot = n.lastIndexOf('.');
+        return dot < 0 ? "" : n.substring(dot + 1).toLowerCase(Locale.ROOT);
+    }
+
+    /** Formats the web view shows better untouched: animation, transparency, drawings. */
+    private static boolean asIs(String n) {
+        return Arrays.asList("gif", "png", "webp", "svg", "bmp").contains(ext(n));
+    }
+
+    private File slot(File f, String kind) throws IOException {
+        try {
+            byte[] d = MessageDigest.getInstance("SHA-256").digest((kind + f.getPath() + "|" + f.length() + "|" + f.lastModified()).getBytes(StandardCharsets.UTF_8));
+            StringBuilder s = new StringBuilder();
+            for (int i = 0; i < 16; i++) s.append(Character.forDigit((d[i] >> 4) & 15, 16)).append(Character.forDigit(d[i] & 15, 16));
+            return new File(cache, s + ".jpg");
+        } catch (java.security.NoSuchAlgorithmException e) {
+            throw new IOException(e);
+        }
+    }
+
+    private interface Maker {
+        Bitmap make() throws Exception;
+    }
+
+    private File keep(File out, int quality, Maker maker) throws IOException {
+        if (out.length() > 0) return out;
+        slots.acquireUninterruptibly();
+        try {
+            if (out.length() > 0) return out;
+            Bitmap b = maker.make();
+            if (b == null) throw new IOException("No picture");
+            if (b.hasAlpha()) {
+                Bitmap flat = Bitmap.createBitmap(b.getWidth(), b.getHeight(), Bitmap.Config.ARGB_8888);
+                Canvas c = new Canvas(flat);
+                c.drawColor(Color.WHITE);
+                c.drawBitmap(b, 0, 0, null);
+                b = flat;
+            }
+            File part = File.createTempFile("p", null, cache);
+            try (FileOutputStream o = new FileOutputStream(part)) {
+                b.compress(Bitmap.CompressFormat.JPEG, quality, o);
+            }
+            if (!part.renameTo(out)) part.delete();
+            return out;
+        } catch (IOException e) {
+            throw e;
+        } catch (Exception | OutOfMemoryError e) {
+            throw new IOException("No picture", e);
+        } finally {
+            slots.release();
+        }
+    }
+
+    File thumb(File f) throws IOException {
+        String x = ext(f.getName()), m = mime(f.getName());
+        if (x.equals("svg")) return f;
+        return keep(slot(f, "t"), 80, () -> {
+            if (x.equals("pdf")) return pdf(f);
+            if (x.equals("apk")) return apk(f);
+            if (m.startsWith("video/")) return ThumbnailUtils.createVideoThumbnail(f, new Size(420, 420), null);
+            return ThumbnailUtils.createImageThumbnail(f, new Size(360, 360), null);
+        });
+    }
+
+    File view(File f) throws IOException {
+        String n = f.getName();
+        if (mime(n).startsWith("video/")) return keep(slot(f, "v"), 88, () -> ThumbnailUtils.createVideoThumbnail(f, new Size(1080, 1080), null));
+        if (asIs(n) && f.length() < (16L << 20)) return f;
+        return keep(slot(f, "v"), 90, () -> decode(f, 2600));
+    }
+
+    static Bitmap decode(File f, int max) throws IOException {
+        return ImageDecoder.decodeBitmap(ImageDecoder.createSource(f), (d, info, s) -> {
+            d.setAllocator(ImageDecoder.ALLOCATOR_SOFTWARE);
+            int w = info.getSize().getWidth(), h = info.getSize().getHeight();
+            float k = (float) max / Math.max(w, h);
+            if (k < 1) d.setTargetSize(Math.max(1, Math.round(w * k)), Math.max(1, Math.round(h * k)));
+        });
+    }
+
+    private static Bitmap pdf(File f) throws IOException {
+        try (ParcelFileDescriptor d = ParcelFileDescriptor.open(f, ParcelFileDescriptor.MODE_READ_ONLY); PdfRenderer r = new PdfRenderer(d); PdfRenderer.Page p = r.openPage(0)) {
+            float k = 360f / Math.max(p.getWidth(), p.getHeight());
+            Bitmap b = Bitmap.createBitmap(Math.max(1, Math.round(p.getWidth() * k)), Math.max(1, Math.round(p.getHeight() * k)), Bitmap.Config.ARGB_8888);
+            b.eraseColor(Color.WHITE);
+            p.render(b, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY);
+            return b;
+        }
+    }
+
+    private Bitmap apk(File f) throws IOException {
+        PackageManager pm = context.getPackageManager();
+        PackageInfo i = pm.getPackageArchiveInfo(f.getPath(), 0);
+        if (i == null || i.applicationInfo == null) throw new IOException("No icon");
+        ApplicationInfo a = i.applicationInfo;
+        a.sourceDir = f.getPath();
+        a.publicSourceDir = f.getPath();
+        Drawable d = a.loadIcon(pm);
+        Bitmap b = Bitmap.createBitmap(192, 192, Bitmap.Config.ARGB_8888);
+        d.setBounds(12, 12, 180, 180);
+        d.draw(new Canvas(b));
+        return b;
+    }
+
+    /** Small grey version used to compare photos. Returns null when the file isn't a readable picture. */
+    static int[][] grey(File f) {
+        try {
+            BitmapFactory.Options o = new BitmapFactory.Options();
+            o.inJustDecodeBounds = true;
+            BitmapFactory.decodeFile(f.getPath(), o);
+            if (o.outWidth <= 0 || o.outHeight <= 0) return null;
+            int s = 1;
+            while (o.outWidth / (s * 2) >= 240) s *= 2;
+            o = new BitmapFactory.Options();
+            o.inSampleSize = s;
+            Bitmap b = BitmapFactory.decodeFile(f.getPath(), o);
+            if (b == null) return null;
+            int w = 240, h = Math.max(8, Math.min(960, Math.round(240f * b.getHeight() / b.getWidth())));
+            Bitmap k = Bitmap.createScaledBitmap(b, w, h, true);
+            int[] p = new int[w * h];
+            k.getPixels(p, 0, w, 0, 0, w, h);
+            for (int i = 0; i < p.length; i++) p[i] = (Color.red(p[i]) * 30 + Color.green(p[i]) * 59 + Color.blue(p[i]) * 11) / 100;
+            if (k != b) k.recycle();
+            b.recycle();
+            return new int[][] { p, { w, h } };
+        } catch (RuntimeException | OutOfMemoryError e) {
+            return null;
+        }
+    }
+
+    /** Keeps saved previews under about 300 MB, dropping the ones not used for longest. */
+    void trim() {
+        File[] l = cache.listFiles();
+        if (l == null) return;
+        long n = 0;
+        for (File f : l) n += f.length();
+        if (n < (300L << 20)) return;
+        final Map<File, Long> t = new HashMap<>();
+        for (File f : l) t.put(f, f.lastModified());
+        Arrays.sort(l, (a, b) -> Long.compare(t.get(a), t.get(b)));
+        for (File f : l) {
+            if (n < (200L << 20)) break;
+            n -= f.length();
+            f.delete();
+        }
+    }
+
+    private interface Source {
+        File file() throws IOException;
+    }
+
+    /** Opens the file only when the web view starts reading, so many previews load side by side. */
+    private static final class Later extends InputStream {
+
+        private final Source source;
+        private InputStream in;
+
+        Later(Source source) {
+            this.source = source;
+        }
+
+        private synchronized InputStream in() {
+            if (in == null) try {
+                in = new FileInputStream(source.file());
+            } catch (IOException | RuntimeException e) {
+                in = new ByteArrayInputStream(new byte[0]); // the page shows an icon instead
+            }
+            return in;
+        }
+
+        @Override
+        public int read() throws IOException {
+            return in().read();
+        }
+
+        @Override
+        public int read(byte[] b, int o, int l) throws IOException {
+            return in().read(b, o, l);
+        }
+
+        @Override
+        public int available() throws IOException {
+            return in == null ? 0 : in.available();
+        }
+
+        @Override
+        public void close() throws IOException {
+            if (in != null) in.close();
+        }
+    }
+}
