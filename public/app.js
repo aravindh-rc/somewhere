@@ -506,7 +506,7 @@ $('#pick').addEventListener('change', async e => {
   for (const [o, f] of mine) await study(o, f);
   const c = k => sweepOf(k).filter(f => f.url).length, n = [[c('dup'), 'duplicate'], [c('sim'), 'similar shot'], [c('blur'), 'blurry shot']].filter(x => x[0]).map(x => pl(...x)); if (!R && !U.sel) render(1); toast(n.length ? `Sweep found ${n.join(', ')}` : 'No copies or blurry shots found');
 });
-document.addEventListener('visibilitychange', () => { if (document.hidden) flush(); if (document.hidden) { Safe.ready = false; if (pad) shut(); if (U.open) { U.open = false; U.sel = null; shut(); if (R) closeR(); App.leaf(); App.sound.lock(); if (top() === 'safe:') U.stack.pop(); if (Phone) Phone.safe.clear(); render(); } } });
+document.addEventListener('visibilitychange', () => { if (document.hidden) flush(); if (document.hidden) { if (pad) shut(); const had = Safe.ready; if (Phone && had) Phone.safe.lock(); Safe.ready = false; if (U.open) { U.open = false; U.sel = null; shut(); if (R) closeR(); App.leaf(); App.sound.lock(); if (top() === 'safe:') U.stack.pop(); render(); } } });
 addEventListener('resize', bend); dark.addEventListener('change', theme); new MutationObserver(theme).observe(document.documentElement, { attributeFilter: ['data-theme'] });
 document.addEventListener('error', e => { const t = e.target; if (t.tagName === 'IMG' && t.dataset.t) t.outerHTML = ficon(t.dataset.t); }, true);
 // A new picture fades in where its grey tile was

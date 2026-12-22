@@ -62,7 +62,6 @@ public class SomewherePlugin extends Plugin {
     private FileCore core;
     private Pictures pictures;
     private SafeDoor door;
-    private volatile boolean front = true;
     private volatile List<FileCore.Entry> last = Collections.emptyList();
     private volatile int studyRun = 0;
     private long lastTick = 0;
@@ -87,14 +86,12 @@ public class SomewherePlugin extends Plugin {
     }
 
     @Override
-    protected void handleOnStart() {
-        front = true;
+    protected void handleOnResume() {
         if (!door.shown) secret(false);
     }
 
     @Override
     protected void handleOnStop() {
-        front = false;
         hideSafe();
         work.execute(door.core::lock); // waits for files that are being moved in or out right now
     }
@@ -582,7 +579,6 @@ public class SomewherePlugin extends Plugin {
     private void hideSafe() {
         door.shown = false;
         pictures.forgetSafe();
-        if (front) secret(false); // when leaving the app it stays on, so the recent apps screen shows nothing
     }
 
     /** While on, Android keeps the screen out of screenshots and the recent apps list. */
@@ -687,9 +683,11 @@ public class SomewherePlugin extends Plugin {
     @PluginMethod
     public void safeHide(PluginCall call) {
         hideSafe();
+        secret(false);
         call.resolve();
     }
 
+    /** Called when the app is left. The screen stays secret until you are back, so the recent apps screen shows nothing. */
     @PluginMethod
     public void safeLock(PluginCall call) {
         hideSafe();
@@ -726,6 +724,7 @@ public class SomewherePlugin extends Plugin {
     @PluginMethod
     public void safeWipe(PluginCall call) {
         hideSafe();
+        secret(false);
         run(call, () -> {
             door.dropFinger();
             door.core.wipe();
