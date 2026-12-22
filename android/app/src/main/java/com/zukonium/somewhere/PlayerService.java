@@ -289,13 +289,11 @@ public class PlayerService extends Service {
             });
             p.setOnCompletionListener(x -> {
                 if (player != p) return;
-                if (at + 1 < queue.size()) load(at + 1);
-                else {
-                    playing = false;
-                    p.seekTo(0);
-                    main.postDelayed(rest, REST);
-                    tell(null);
-                }
+                // One file at a time: the next one plays only when it is asked for
+                playing = false;
+                p.seekTo(0);
+                main.postDelayed(rest, REST);
+                tell(null);
             });
             p.setOnErrorListener((x, what, extra) -> {
                 if (player == p) fail();

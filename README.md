@@ -57,7 +57,9 @@ After this, every change to the app builds a new version by itself.
 
 - **The bin** is a hidden folder, `.somewhere-bin`, on your phone's storage. Files there still take up space until you delete them forever.
 - **Other apps' private folders** (`Android/data`) are closed to every app by Android itself. **Clean** can ask Android to clear app caches.
-- **Tap opens, long press selects.** Photos, videos, audio, PDFs and zips open in the app. Other files open in the app your phone uses for them.
+- **Delete moves to the bin.** To erase a file for good, use **Delete permanently** in the ⋮ or long-press menu. You have five seconds to undo.
+- **Hidden files** have their own place in Library, under Phone storage.
+- **Tap opens, long press selects and shows the menu.** Photos, videos, audio, PDFs and zips open in the app. Other files open in the app your phone uses for them.
 - **Audio keeps playing** with the screen off. Its controls are in the notification area.
 - **Nothing is overwritten.** If a name is taken, the new file gets a number.
 

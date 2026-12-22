@@ -27,7 +27,7 @@ const Phone = (() => {
   const typeOf = (p, n, d) => leftover(p, n, d) ? 'tmp' : KIND[ext(n)] || 'misc';
   const cut = path => { const i = path.lastIndexOf('/'); return i < 0 ? ['', path] : [path.slice(0, i), path.slice(i + 1)]; }, join = (p, n) => p ? p + '/' + n : n;
 
-  let turn = 0, changes = 0, S, on = {}, info = {}, seq = 0, first = [], after = [], busy = false, again = false, disk = new Set(), idle = [], looks = null, scanned = 0;
+  let out0 = new Set(), turn = 0, changes = 0, S, on = {}, info = {}, seq = 0, first = [], after = [], busy = false, again = false, disk = new Set(), idle = [], looks = null, scanned = 0;
   const me = {
     P, ext, get info() { return info; }, get busy() { return busy; }, get looking() { return looks; }, get age() { return Date.now() - scanned; },
     nid: () => ++seq, typeOf, sourceOf,
@@ -66,6 +66,8 @@ const Phone = (() => {
     sync() { if (busy) { again = true; return; } if (first.length || after.length || me.pending()) pump(); },
     pending: () => S.files.some(wants) || S.folders.some(d => !disk.has(d)),
     settled: () => busy ? new Promise(r => idle.push(r)) : Promise.resolve(),
+    // files on their way out: not listed again if the storage is read before they are erased
+    keepOut(fs) { out0 = new Set((fs || []).map(f => f.box || f.at)); },
     erase(fs) { first.push(async () => { const l = fs.filter(f => f.box || f.at); if (!l.length) return; const r = await P.erase({ items: l.map(f => f.box ? { id: f.box } : { from: f.at }) }); const bad = l.filter((f, i) => !r.items[i].ok); jot(...l.filter((f, i) => r.items[i].ok && f.at).map(f => ['-', f.at])); if (bad.length) { S.files.push(...bad); on.fail(`${bad.length === 1 ? bad[0].n : bad.length + ' files'} couldn’t be deleted`, bad, r.items.find(x => !x.ok).error); } }); me.sync(); },
     renameDir(a, b) { first.push(async () => { await P.renameDir({ from: a, to: b }); jot(['r', a, b]); const m = p => p === a ? b : p.startsWith(a + '/') ? b + p.slice(a.length) : p; S.files.forEach(f => { if (f.at) f.at = m(f.at); }); disk = new Set([...disk].map(m)); }); me.sync(); },
     removeDir(d) { after.push(async () => { const { gone } = await P.removeDir({ path: d }); disk = new Set([...disk].filter(p => p !== d && !p.startsWith(d + '/'))); if (gone) jot(['x', d]); if (!gone) { on.fail('Some files in that folder couldn’t be removed', [], ''); await rescanSoon(); } }); me.sync(); },
@@ -75,8 +77,8 @@ const Phone = (() => {
   // Builds the list the screens use from what is on the disk. Returns true when it differs from the list before.
   function take({ dirs, files }, bins) {
     const old = new Map(), box = new Map(); let same = 0, diff = false; for (const f of S.files) f.box ? box.set(f.box, f) : f.at && old.set(f.at, f); const out = [];
-    for (const [i, n, s, d] of files) { const p = dirs[i], at = join(p, n); let f = old.get(at); if (f) { if (f.d !== d || f.s !== s) { f.h = f.ph = f.blur = undefined; f.v = 0; diff = true; } else same++; } else { const k = S.memo[at] || {}; f = { id: ++seq, at, p, n, m: (k.m || []).filter(x => S.marks.some(m => m.id === x)), rev: k.r ? 'keep' : null }; if (k.s) f.safe = 1; } f.s = s; f.d = d; f.t = typeOf(p, n, d); f.why = f.t === 'tmp' ? leftover(p, n, d) : ''; f.src = sourceOf(p); f.bin = null; out.push(f); }
-    for (const [id, from, when, s, d] of bins) { const [p, n] = cut(from), k = S.memo[from] || {}; if (box.has(id)) same++; const f = box.get(id) || { id: ++seq, box: id, p, n, m: k.m || [], rev: 'keep' }; Object.assign(f, { s, d, bin: when, t: typeOf(p, n, d) === 'tmp' ? KIND[ext(n)] || 'misc' : typeOf(p, n, d), src: sourceOf(p) }); out.push(f); }
+    for (const [i, n, s, d] of files) { const p = dirs[i], at = join(p, n); if (out0.has(at)) continue; let f = old.get(at); if (f) { if (f.d !== d || f.s !== s) { f.h = f.ph = f.blur = undefined; f.v = 0; diff = true; } else same++; } else { const k = S.memo[at] || {}; f = { id: ++seq, at, p, n, m: (k.m || []).filter(x => S.marks.some(m => m.id === x)), rev: k.r ? 'keep' : null }; if (k.s) f.safe = 1; } f.s = s; f.d = d; f.t = typeOf(p, n, d); f.why = f.t === 'tmp' ? leftover(p, n, d) : ''; f.src = sourceOf(p); f.bin = null; out.push(f); }
+    for (const [id, from, when, s, d] of bins) { if (out0.has(id)) continue; const [p, n] = cut(from), k = S.memo[from] || {}; if (box.has(id)) same++; const f = box.get(id) || { id: ++seq, box: id, p, n, m: k.m || [], rev: 'keep' }; Object.assign(f, { s, d, bin: when, t: typeOf(p, n, d) === 'tmp' ? KIND[ext(n)] || 'misc' : typeOf(p, n, d), src: sourceOf(p) }); out.push(f); }
     const fd = dirs.filter(Boolean); diff ||= same !== out.length || out.length !== S.files.length || fd.length !== S.folders.length; S.files = out; S.folders = fd; disk = new Set(fd); return diff;
   }
   // The saved list is only as new as the last full look. Changes made since are kept in a short diary and applied on top.
