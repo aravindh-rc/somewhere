@@ -79,26 +79,26 @@ const screen = o => Phone?.P.screen(o).catch(() => {});
 function gestures(r) {
   const pts = new Map(); let g = null, last = 0, lx = 0, one = 0, trail = [];
   const mid = () => { const [a, b] = [...pts.values()]; return [(a.x + b.x) / 2 - V.L - V.W / 2, (a.y + b.y) / 2 - V.T - V.H / 2, Math.hypot(a.x - b.x, a.y - b.y) || 1]; };
-  const begin = mode => { const p = [...pts.values()][0], [mx] = edges(V.s); g = { mode, x: p.x, y: p.y, x0: V.x, y0: V.y, dx0: V.dx, t: performance.now(), lft: V.x >= mx - 1, rgt: V.x <= 1 - mx }; trail = []; };
+  const begin = (mode, at = performance.now()) => { const p = [...pts.values()][0], [mx] = edges(V.s); g = { mode, x: p.x, y: p.y, x0: V.x, y0: V.y, dx0: V.dx, t: at, lft: V.x >= mx - 1, rgt: V.x <= 1 - mx }; trail = []; };
   const pinch = () => { const [x, y, d] = mid(); g = { mode: 'pinch', d, s0: V.s, qx: (x - V.x) / V.s, qy: (y - V.y) / V.s }; V.dx = V.dy = 0; V.w.classList.add('mv'); clearTimeout(one); last = 0; };
-  r.addEventListener('pointerdown', e => { if (e.button || e.target.closest('button') || pts.size > 1) return; halt(); try { r.setPointerCapture(e.pointerId); } catch {} pts.set(e.pointerId, { x: e.clientX, y: e.clientY }); pts.size === 2 ? pinch() : begin(''); });
+  r.addEventListener('pointerdown', e => { if (e.button || e.target.closest('button') || pts.size > 1) return; halt(); try { r.setPointerCapture(e.pointerId); } catch {} pts.set(e.pointerId, { x: e.clientX, y: e.clientY }); pts.size === 2 ? pinch() : begin('', e.timeStamp); });
   r.addEventListener('pointermove', e => {
     const p = pts.get(e.pointerId); if (!p || !V || !g) return; p.x = e.clientX; p.y = e.clientY;
     if (g.mode === 'pinch') { const [x, y, d] = mid(); let s = g.s0 * d / g.d; s = s < 1 ? 1 - (1 - s) * .5 : s > MAX ? MAX + (s - MAX) * .25 : s; V.s = s; V.x = x - g.qx * s; V.y = y - g.qy * s; g.mx = x; g.my = y; return later(); }
-    const dx = p.x - g.x, dy = p.y - g.y; trail.push([performance.now(), p.x, p.y]); if (trail.length > 8) trail.shift();
+    const dx = p.x - g.x, dy = p.y - g.y; trail.push([e.timeStamp, p.x, p.y]); if (trail.length > 8) trail.shift();
     if (!g.mode) { if (Math.hypot(dx, dy) < 7) return; const side = Math.abs(dx) > Math.abs(dy); g.mode = V.s > 1.01 && !(side && (dx > 0 ? g.lft : g.rgt) && (dx > 0 ? V.R.i : V.R.i < V.R.ids.length - 1)) ? 'pan' : side ? 'page' : 'pull'; g.x = p.x; g.y = p.y; V.w.classList.add('mv'); return; }
     if (g.mode === 'pan') { const [mx, my] = edges(V.s), soft = (v, m) => v > m ? m + (v - m) * .3 : v < -m ? -m + (v + m) * .3 : v; V.x = soft(g.x0 + dx, mx); V.y = soft(g.y0 + dy, my); }
     else if (g.mode === 'page') { const d = g.dx0 + dx; V.dx = d > 0 && !V.R.i || d < 0 && V.R.i === V.R.ids.length - 1 ? d * .3 : d; }
     else V.dy = dy > 0 ? dy : dy * .25; later();
   });
-  const speed = () => { const a = trail[0], b = trail[trail.length - 1], t = b && b[0] - a[0]; return t > 0 && performance.now() - b[0] < 90 ? [(b[1] - a[1]) / Math.max(t, 12), (b[2] - a[2]) / Math.max(t, 12)] : [0, 0]; };
+  const speed = at => { const a = trail[0], b = trail[trail.length - 1], t = b && b[0] - a[0]; return t > 0 && at - b[0] < 90 ? [(b[1] - a[1]) / Math.max(t, 12), (b[2] - a[2]) / Math.max(t, 12)] : [0, 0]; };
   const settle = (vx = 0, vy = 0) => { if (V.s <= 1.02) return glide({ s: 1, x: 0, y: 0, dx: 0, dy: 0 }); let s = V.s, x = V.x, y = V.y; if (s > MAX) { const k = MAX / s; x = (g?.mx || 0) - ((g?.mx || 0) - x) * k; y = (g?.my || 0) - ((g?.my || 0) - y) * k; s = MAX; } const [mx, my] = edges(s); glide({ s, x: clamp(x + vx * 190, -mx, mx), y: clamp(y + vy * 190, -my, my), dx: 0, dy: 0 }, vx || vy ? 480 : 240); };
   const up = e => {
     const p = pts.get(e.pointerId); if (!p) return; pts.delete(e.pointerId); if (!V || !g) return; const m = g.mode; if (m === 'pinch') { if (pts.size) { V.s > 1.02 ? begin('pan') : (begin('done')); return; } return settle(); } if (m === 'done') return settle();
-    V.w.classList.remove('mv'); const [vx, vy] = speed(), dx = p.x - g.x, dy = p.y - g.y; if (e.type === 'pointercancel') return settle();
+    V.w.classList.remove('mv'); const [vx, vy] = speed(e.timeStamp), dx = p.x - g.x, dy = p.y - g.y; if (e.type === 'pointercancel') return settle();
     if (m === 'pan') return settle(vx, vy); if (m === 'page') { const go = Math.abs(dx) > V.W * .24 && vx * dx >= 0 || Math.abs(vx) > .35 && vx * dx > 0 ? dx < 0 ? 1 : -1 : 0; /* judged by the finger, not by where the row is, so fast swipes all count */ return turn(go, 300 - Math.min(120, Math.abs(vx) * 60)); }
     if (m === 'pull') { if (dy > 110 || vy > .7 && dy > 30) return glide({ dy: V.H }, 200, () => App.closeR()); if (dy < -70) { glide({ dy: 0 }); return A.vinfo(); } return settle(); }
-    if (performance.now() - g.t > 450) return; const x = p.x - V.L - V.W / 2, y = p.y - V.T - V.H / 2, t = performance.now();
+    if (e.timeStamp - g.t > 450) return; /* timed by the finger, so a busy moment never swallows a tap */ const x = p.x - V.L - V.W / 2, y = p.y - V.T - V.H / 2, t = e.timeStamp;
     if (t - last < 300 && Math.abs(p.x - lx) < 60) { clearTimeout(one); last = 0; if (V.vid && V.s === 1 && Math.abs(x) > V.W * .16) return skip(x < 0 ? -10 : 10); if (V.s > 1.02) return glide({ s: 1, x: 0, y: 0 }, 280); const [w, h] = fit(), s = clamp(Math.max(V.W / w, V.H / h), 2.4, MAX), mx = Math.max(0, (w * s - V.W) / 2), my = Math.max(0, (h * s - V.H) / 2); return glide({ s, x: clamp(x - x * s, -mx, mx), y: clamp(y - y * s, -my, my) }, 280); }
     last = t; lx = p.x; one = setTimeout(() => { if (!V) return; if (V.vid && V.w.classList.contains('quiet')) { quiet(false); full(false); } else full(!V.full); if (!V.full && V.vid && !V.vid.paused) hideSoon(); }, 270);
   };
