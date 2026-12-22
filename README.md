@@ -50,7 +50,7 @@ After this, every change to the app builds a new version by itself.
 | --- | --- |
 | The build is green but nothing is in Releases | `SIGNING_KEY` is missing. Do step 2, then step 3. |
 | "SIGNING_KEY isn't complete" | Part of the line was missed when copying. Delete the secret and add it again. |
-| "App not installed" | The installed app was signed with a different key. Bin or marks kept only in the app go when you uninstall, so empty or restore the bin first. |
+| "App not installed" | The installed app was signed with a different key. Uninstall it, then install the new one. Your files and the bin stay on the phone, but your marks are lost. |
 | No files appear | Phone **Settings → Apps → Somewhere → All files access** must be on. |
 
 ## Good to know

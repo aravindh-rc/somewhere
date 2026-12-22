@@ -30,6 +30,14 @@ android {
         }
     }
     buildTypes {
+        debug {
+            // The phone test shrinks this build exactly like the real one, so it tests what people install
+            if (System.getenv("PHONE_TEST")) {
+                minifyEnabled true
+                shrinkResources true
+                proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+            }
+        }
         release {
             minifyEnabled true
             shrinkResources true

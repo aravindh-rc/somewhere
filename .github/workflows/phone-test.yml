@@ -27,6 +27,8 @@ jobs:
         with: { distribution: temurin, java-version: 21 }
       - uses: gradle/actions/setup-gradle@v6
       - name: Build a test version
+        env:
+          PHONE_TEST: 1
         run: |
           npm ci --no-audit --no-fund
           npm run android:sync
