@@ -112,7 +112,7 @@ final class Pictures {
                 c.drawBitmap(b, 0, 0, null);
                 b = flat;
             }
-            File part = File.createTempFile("p", null, cache);
+            File part = File.createTempFile("pic", null, cache);
             try (FileOutputStream o = new FileOutputStream(part)) {
                 b.compress(Bitmap.CompressFormat.JPEG, quality, o);
             }
