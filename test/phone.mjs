@@ -30,7 +30,8 @@ try {
   const R1 = async (n, t) => { const a = Date.now(); console.log('     ' + n + ' ' + JSON.stringify(await js(`Promise.race([Phone.P.wordsRead({path:'${t}'}).then(r=>r.text.slice(0,80),e=>'ERR '+e.message),new Promise(r=>setTimeout(()=>r('slow'),80000))])`)) + ' ' + (Date.now() - a) + ' ms'); };
   sh(`mkdir -p ${R}/Words`); adb('push', 'test/media/bill.png', `${R}/Words/one.png`); sh(`echo 'buy jasmine rice' > ${R}/Words/three.txt`);
   await R1('text', 'Words/three.txt'); await R1('picture', 'Words/one.png'); await R1('again', 'Words/one.png'); console.log('     state ' + JSON.stringify(await js("Phone.P.wordsState({})"))); console.log(sh('top -b -n 1 | head -15'));
-  console.log(sh('ps -A -o PID,NAME | grep zuk')); console.log(sh('logcat -d -v brief').split('\n').filter(l => /^W.Somewhere|^E.AndroidRuntime|^..(tflite|native|ocr|mlkit|Transport)/i.test(l) && !/chromium/.test(l)).slice(-140).map(l => 'LOG ' + l.slice(0, 260)).join('\n'));
+  for (let i = 0; i < 12; i++) { await wait(5000); console.log('     state ' + JSON.stringify(await js("Promise.all([Phone.P.wordsState({}),Phone.looking,Phone.words.find('jasmine'),Phone.words.find('electricity')])")) + sh(`run-as ${ID} ls no_backup`).replace(/\n/g, ' ')); }
+  console.log(sh('ps -A -o PID,NAME | grep zuk')); console.log(sh('logcat -d -v brief').split('\n').filter(l => /^W.Somewhere|^E.AndroidRuntime|^..(tflite|native\(|ocr|mlkit|TransportR|TRuntime)/i.test(l) && !/chromium/.test(l)).slice(-140).map(l => 'LOG ' + l.slice(0, 260)).join('\n'));
 } catch (e) { bad++; console.log('STOPPED: ' + (e.stack || e)); shot('stopped'); }
 writeFileSync('shots/log.txt', sh('logcat -d -v brief').split('\n').filter(l => /somewhere|Capacitor|chromium|AndroidRuntime|FATAL/i.test(l)).slice(-800).join('\n'));
 console.log(`${n - bad} of ${n} phone checks passed`); process.exit(bad ? 1 : 0);
