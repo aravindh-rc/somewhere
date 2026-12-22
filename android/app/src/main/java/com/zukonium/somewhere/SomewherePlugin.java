@@ -446,12 +446,12 @@ public class SomewherePlugin extends Plugin {
     public void screen(PluginCall call) {
         getActivity().runOnUiThread(() -> {
             android.view.Window w = getActivity().getWindow();
-            if (call.hasOption("black") && Boolean.TRUE.equals(call.getBoolean("black"))) w.getDecorView().setBackgroundColor(android.graphics.Color.BLACK);
-            if (call.hasOption("awake")) {
+            if (call.getData().has("black") && Boolean.TRUE.equals(call.getBoolean("black"))) w.getDecorView().setBackgroundColor(android.graphics.Color.BLACK);
+            if (call.getData().has("awake")) {
                 if (Boolean.TRUE.equals(call.getBoolean("awake"))) w.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
                 else w.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
             }
-            if (call.hasOption("land")) getActivity().setRequestedOrientation(Boolean.TRUE.equals(call.getBoolean("land")) ? android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE : android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED);
+            if (call.getData().has("land")) getActivity().setRequestedOrientation(Boolean.TRUE.equals(call.getBoolean("land")) ? android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE : android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED);
             call.resolve();
         });
     }

@@ -56,7 +56,7 @@ final class Pictures {
         if (what.equals("looks")) return reply("text/plain", new Later(() -> new File(context.getFilesDir(), "looks.tsv")));
         String p = u.getQueryParameter("p");
         if (p == null) return reply("text/plain", new ByteArrayInputStream(new byte[0]));
-        if (what.equals("file")) return media(core.at(p), request.getRequestHeaders());
+        if (what.equals("file")) return media(core, p, request.getRequestHeaders());
         if (what.equals("page")) return reply("image/jpeg", new Later(() -> page(core.at(p), number(u, "n", 0), Math.max(200, Math.min(2400, number(u, "w", 1200))))));
         if (what.equals("thumb")) return reply("image/jpeg", new Later(() -> thumb(core.at(p))));
         if (what.equals("view")) return reply(asIs(p) ? mime(p) : "image/jpeg", new Later(() -> view(core.at(p))));
@@ -75,14 +75,15 @@ final class Pictures {
      * Sends a video to the player. The player asks for it in parts so you can jump around in it. The web view itself
      * skips the stream to the part it asked for, so the stream is handed over from the start of the file.
      */
-    private static WebResourceResponse media(File f, Map<String, String> asked) {
-        long size = f.length();
+    private static WebResourceResponse media(FileCore core, String path, Map<String, String> asked) {
         Map<String, String> h = new HashMap<>();
         h.put("Accept-Ranges", "bytes");
         h.put("Cache-Control", "no-store");
         String range = null;
         for (Map.Entry<String, String> e : asked.entrySet()) if (e.getKey().equalsIgnoreCase("range")) range = e.getValue();
         try {
+            File f = core.at(path);
+            long size = f.length();
             InputStream body = new Jumping(f);
             java.util.regex.Matcher m = range == null ? null : java.util.regex.Pattern.compile("bytes=(\\d+)-(\\d*)").matcher(range.trim());
             if (m == null || !m.matches()) {
