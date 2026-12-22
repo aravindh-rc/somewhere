@@ -199,7 +199,7 @@ final class TextFinder {
             } catch (Exception | OutOfMemoryError x) {
                 /* can't be read, so it has no words */
             }
-            if (f.lastModified() == e.time && f.length() == e.size && on()) core.add(e.path, e.size, e.time, text);
+            if (FileCore.time(f) == e.time && f.length() == e.size && on()) core.add(e.path, e.size, e.time, text);
             doing.delete();
             done = ++n;
             if (System.currentTimeMillis() - said > 900) {
@@ -248,7 +248,7 @@ final class TextFinder {
         }
         File f = files.at(path);
         if (!f.isFile()) throw new IOException("The file is no longer there");
-        long size = f.length(), time = f.lastModified();
+        long size = f.length(), time = FileCore.time(f);
         String t = core.known(path, size, time);
         if (t != null && !t.isEmpty()) return t;
         t = read(path, f, 0);

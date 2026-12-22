@@ -82,6 +82,15 @@ public final class FileCore {
         return n;
     }
 
+    /** When a file was last changed. File.lastModified() drops the milliseconds on Android, so it would not match the scan. */
+    public static long time(File f) {
+        try {
+            return Files.getLastModifiedTime(f.toPath()).toMillis();
+        } catch (IOException e) {
+            return 0;
+        }
+    }
+
     /** "photo.jpg" becomes "photo (1).jpg" when the name is taken. Nothing is ever overwritten. */
     public static File free(File dir, String name) {
         File f = new File(dir, name);

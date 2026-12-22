@@ -279,7 +279,7 @@ public class SomewherePlugin extends Plugin {
         JSObject r = new JSObject();
         r.put("path", core.rel(f));
         r.put("size", f.length());
-        r.put("time", f.lastModified());
+        r.put("time", FileCore.time(f));
         return r;
     }
 
