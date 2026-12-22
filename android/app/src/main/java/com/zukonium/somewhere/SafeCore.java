@@ -110,7 +110,7 @@ public final class SafeCore {
         new File(dir, ".nomedia").createNewFile();
         byte[] m = bytes(32);
         saveKey(m, pin);
-        openKey(pin); // proves that what was written can be opened again
+        master = m;
     }
 
     public synchronized void open(String pin) throws IOException {
@@ -149,13 +149,12 @@ public final class SafeCore {
         if (t == null) throw new IOException("The key of the safe folder is missing or damaged");
         byte[] m = unwrap(t, old);
         saveKey(m, pin);
-        openKey(pin);
+        master = m;
     }
 
     /** A new PIN while the folder is open, for example after opening it with a fingerprint. */
     public synchronized void renew(String pin) throws IOException {
         saveKey(key(), pin);
-        openKey(pin);
     }
 
     /** Deletes the safe folder and everything in it. */
@@ -171,8 +170,25 @@ public final class SafeCore {
         String top = HEAD + "\nn=" + logN + "\nr=8\np=3\nsalt=" + b64(salt) + "\ncheck=" + check(m) + "\n";
         byte[] k = scrypt(pin.getBytes(StandardCharsets.UTF_8), salt, 1 << logN, 8, 3, 32);
         String t = top + "nonce=" + b64(nonce) + "\nkey=" + b64(gcm(Cipher.ENCRYPT_MODE, k, nonce, top.getBytes(StandardCharsets.UTF_8), m, 0, m.length)) + "\nend\n";
+        // Proof before use: the text must open again with this PIN's key, and be on the storage exactly like that, twice
+        byte[] sealed = un64(field(t, "key"));
+        if (!Arrays.equals(m, gcm(Cipher.DECRYPT_MODE, k, un64(field(t, "nonce")), t.substring(0, t.indexOf("nonce=")).getBytes(StandardCharsets.UTF_8), sealed, 0, sealed.length))) throw new IOException("The key couldn’t be made. Try again");
         write(keyFile(), t);
         write(keyCopy(), t);
+        if (!t.equals(readable(keyFile())) || !t.equals(readable(keyCopy()))) throw new IOException("The key of the safe folder couldn’t be saved");
+    }
+
+    private static boolean warmed = false;
+
+    /** Lets Android get quick at the PIN check while you are still typing. */
+    public static synchronized void warm() {
+        if (warmed) return;
+        warmed = true;
+        try {
+            for (int i = 0; i < 6; i++) scrypt(new byte[] { 1 }, new byte[16], 1 << 11, 8, 2, 32);
+        } catch (IOException e) {
+            /* only a rehearsal */
+        }
     }
 
     private byte[] unwrap(String t, String pin) throws IOException {

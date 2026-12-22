@@ -596,6 +596,7 @@ public class SomewherePlugin extends Plugin {
 
     @PluginMethod
     public void safeState(PluginCall call) {
+        new Thread(SafeCore::warm).start();
         run(call, () -> {
             JSObject o = new JSObject();
             o.put("exists", door.core.exists());
