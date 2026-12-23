@@ -34,7 +34,7 @@ let V = 0; const kept = {}, memo = (k, fn) => kept[k]?.v === V ? kept[k].x : (ke
 let noteT = 0;
 function saveNotes() { clearTimeout(noteT); const files = {}; for (const f of S.files) { if (f.vault) continue; const r = f.rev === 'keep' && f.t === 'image' && now() - f.d < 12 * DAY; if (f.m.length || f.safe || r) files[f.at || (f.p ? f.p + '/' : '') + f.n] = { ...(f.m.length && { m: f.m }), ...(f.safe && { s: 1 }), ...(r && { r: 1 }) }; } Phone.P.saveNotes({ text: JSON.stringify({ me: S.me, marks: S.marks, files }) }).catch(() => {}); }
 const save = () => { V++; if (Phone) { if (!ready) return; Phone.sync(); clearTimeout(noteT); noteT = setTimeout(saveNotes, 700); return; } try { localStorage.setItem(KEY, JSON.stringify({ ...S, files: S.files.filter(f => !f.url && !f.blob) })); } catch {} };
-const U = { tab: 'files', stack: [], spots: {}, day: new Map(), qf: '', open: false, say: 0, sel: null, q: '', ring: null, n: 0 };
+const U = { tab: 'files', stack: [], spots: {}, fold: {}, day: new Map(), qf: '', open: false, say: 0, sel: null, q: '', ring: null, n: 0 };
 let moved = 0, R = null; // R: open review or viewer
 const buzz = n => { try { navigator.vibrate?.(n); } catch {} };
 let ix = {}; const F = id => { if (ix.l !== S.files || ix.n !== S.files.length) ix = { l: S.files, n: S.files.length, m: new Map(S.files.map(f => [f.id, f])) }; return ix.m.get(+id); }, isHid = f => ('/' + f.p + '/' + f.n).includes('/.'), vis = f => S.me.hidden !== false || !isHid(f), every = () => S.files.filter(f => !f.bin && !f.vault), live = () => memo('live', () => every().filter(f => f.t !== 'tmp' && vis(f))), src = f => Phone ? Phone.view(f) : f.url || Art(f.art[0], f.art[1], f.blur);
@@ -161,7 +161,7 @@ const dirCell = d => { const n = d.split('/').pop(); return `<button class="ph p
 /* ---------- lists ---------- */
 function query(v) {
   const i = v.indexOf(':'), k = v.slice(0, i), a = v.slice(i + 1), l = live();
-  if (k === 'type') return [TYPES[a][0], l.filter(f => f.t === a)]; if (k === 'path') return [a.split('/').pop(), every().filter(f => f.p === a && vis(f))];
+  if (k === 'type') { const t = l.filter(f => f.t === a), p = U.fold[a], o = p == null ? t : t.filter(f => f.p === p); return [TYPES[a][0], o.length ? o : t]; } if (k === 'path') return [a.split('/').pop(), every().filter(f => f.p === a && vis(f))];
   if (k === 'sweep') return [SW[a][0], sweepOf(a)]; if (k === 'mark') return [M(a)?.n || 'Mark', l.filter(f => f.m.includes(a))];
   if (k === 'hidden') return ['Hidden files', hiddenOnes()];
   if (k === 'bin') return ['Bin', S.files.filter(f => f.bin)];
@@ -170,6 +170,21 @@ function query(v) {
   if (k === 'find') { const q = U.q.trim().toLowerCase(), x = U.qf; return ['Search', q || x ? l.filter(f => (U.hits?.q === q && U.hits.m.has(f.at || f.id) || nameHit(f, q)) && (!x || f.t === x || x === 'week' && now() - f.d < 7 * DAY || x === 'big' && f.s > 100 * MB || x === 'hidden' && isHid(f))) : []]; }
   return ['', []];
 }
+/* ---------- folders as tabs, on Images, Videos, Documents and the rest ---------- */
+// One tab for every folder that holds such files, fullest first. Two folders with the same name also show the one they are in.
+function folds(v) {
+  if (!v?.startsWith('type:')) return []; const a = v.slice(5), n = new Map(); for (const f of live()) if (f.t === a) n.set(f.p, (n.get(f.p) || 0) + 1); if (n.size < 2) return []; const last = p => p.split('/').pop() || 'Phone storage', same = new Map(); for (const p of n.keys()) same.set(last(p), (same.get(last(p)) || 0) + 1);
+  return [...n].sort((x, y) => y[1] - x[1] || x[0].localeCompare(y[0])).map(([p, c]) => ({ p, c, n: same.get(last(p)) > 1 && p.includes('/') ? p.split('/').slice(-2).join(' / ') : last(p) }));
+}
+const foldNow = (v, l = folds(v)) => { const p = U.fold[v?.slice(5)]; return l.some(x => x.p === p) ? p : null; };
+function foldTabs(v) { const l = folds(v), at = foldNow(v, l), b = (p, n, c, on) => `<button class="chip ${on ? 'on' : ''}" style="--mc:var(--sun)" role="tab" aria-selected="${on}" data-a="fold" data-v="${esc(p)}">${esc(n)}<small>${c.toLocaleString('en-IN')}</small></button>`; return l.length ? `<div class="row filt folds" role="tablist" aria-label="Folders">${b('*', 'All', l.reduce((s, x) => s + x.c, 0), at == null)}${l.map(x => b('/' + x.p, x.n, x.c, x.p === at)).join('')}</div>` : ''; }
+// The new files come in from the side of their tab. The row of tabs stays where it is.
+function toFold(v) {
+  const t = top(), k = t.slice(5), l = folds(t), pos = p => p == null ? -1 : l.findIndex(x => x.p === p), was = foldNow(t, l), p = v === '*' ? null : v.slice(1), m = $('#main'); if (p === was) return m.scrollTo({ top: 0, behavior: Motion.off ? 'auto' : 'smooth' });
+  U.fold[k] = p; U.sel = null; U.n = 0; const y = m.scrollTop; m.scrollTop = 0; U.still = 1; render(1); U.still = 0; const r = $('.folds'), edge = r ? r.offsetTop - (parseFloat(getComputedStyle(r).top) || 0) : 0; m.scrollTop = Math.min(y, edge); const on = r?.querySelector('.on'); if (on) r.scrollTo({ left: on.offsetLeft - (r.clientWidth - on.offsetWidth) / 2, behavior: Motion.off ? 'auto' : 'smooth' }); Motion.run($('#res'), [{ opacity: 0, transform: `translateX(${pos(p) > pos(was) ? 40 : -40}px)` }, { opacity: 1, transform: 'none' }], 240);
+}
+function nextFold(by) { const t = top(), l = folds(t); if (!l.length || U.sel) return; const all = [null, ...l.map(x => x.p)], n = all[all.indexOf(foldNow(t, l)) + by]; if (n !== undefined) { buzz(6); toFold(n == null ? '*' : '/' + n); } }
+
 /* ---------- words inside files ---------- */
 // The phone reads them (TextFinder.java). The preview has a few sample texts.
 const nameHit = (f, q) => (f.n + ' ' + f.p + ' ' + TYPES[f.t][0] + ' ' + f.m.map(m => M(m)?.n).join(' ')).toLowerCase().includes(q);
@@ -189,7 +204,7 @@ const setHow = (v, o) => { (S.me.how ||= {})[spot(v)] = { ...S.me.how[spot(v)], 
 const sorted = (v, fs) => { const o = how(v), l = [...fs].sort(v === 'bin:' && o.s === 'date' ? (a, b) => b.bin - a.bin : SORT[o.s][1]); if (o.f) l.reverse(); if (v.startsWith('day:')) { const k = Object.keys(SRC); l.sort((a, b) => k.indexOf(a.src) - k.indexOf(b.src)); } return l; };
 const dots = f => f.m.map(m => `<i class="dot" style="--mc:${M(m)?.c}"></i>`).join('');
 const cell = f => { const on = U.sel?.has(f.id), p = isPic(f) || Phone?.hasThumb(f); return `<button class="ph ${p ? '' : 'pf'} ${on ? 'sel' : ''} ${f.n[0] === '.' && top() !== 'hidden:' ? 'hid' : ''}" data-a="${f.bin ? 'binfile' : 'file'}" data-v="${f.id}" data-long="${f.id}" aria-label="${esc(f.n)}">${thumb(f)}${U.sel ? `<span class="tick">${on ? I.check : ''}</span>` : f.m.length ? `<span class="mk">${dots(f)}</span>` : ''}${f.t === 'video' ? `<em>${I.play}</em>` : f.t === 'image' ? '' : nm(f.n)}</button>`; };
-const fileRow = f => { const on = U.sel?.has(f.id); return `<button class="item ${on ? 'sel' : ''} ${f.n[0] === '.' && top() !== 'hidden:' ? 'hid' : ''}" data-a="${f.bin ? 'binfile' : 'file'}" data-v="${f.id}" data-long="${f.id}"><span class="th">${thumb(f)}</span><span>${nm(f.n)}${hitOf(f) ? `<small class="hit">${lit(hitOf(f).t)}</small>` : `<small>${size(f.s)}, ${f.bin ? pl(Math.max(0, 30 - Math.floor((now() - f.bin) / DAY)), 'day') + ' left' : date(f.d)}</small>`}</span>${U.sel ? `<span class="tick">${on ? I.check : ''}</span>` : `<span style="display:flex;gap:4px">${dots(f)}</span>`}</button>`; };
+const fileRow = f => { const on = U.sel?.has(f.id); return `<div class="it" data-long="${f.id}"><button class="item ${on ? 'sel' : ''} ${f.n[0] === '.' && top() !== 'hidden:' ? 'hid' : ''}" data-a="${f.bin ? 'binfile' : 'file'}" data-v="${f.id}"><span class="th">${thumb(f)}</span><span>${nm(f.n)}${hitOf(f) ? `<small class="hit">${lit(hitOf(f).t)}</small>` : `<small>${size(f.s)}, ${f.bin ? pl(Math.max(0, 30 - Math.floor((now() - f.bin) / DAY)), 'day') + ' left' : date(f.d)}</small>`}</span>${U.sel ? `<span class="tick">${on ? I.check : ''}</span>` : `<span class="rm">${dots(f)}</span>`}</button>${U.sel ? '' : `<button class="ic dm" data-a="rowmenu" data-v="${f.id}" aria-label="Options for ${esc(f.n)}">${I.more}</button>`}</div>`; };
 const asGrid = (v, fs) => how(v).g || (v === 'find:' && U.hits?.m.size && fs.some(hitOf) ? 'list' : fs.length && fs.every(isPic) && v !== 'sweep:large' && v !== 'bin:' && !v.startsWith('path') ? 'grid' : 'list');
 const PAGE = 150;
 // Dates become headings: one for every day, so a whole day can be picked at once
@@ -212,11 +227,11 @@ function tools(v) {
 }
 function listView(v) {
   if (v.startsWith('dup:')) return dupView(v);
-  const [t, fs] = query(v), k = v.split(':')[0];
+  const [t, fs] = query(v), k = v.split(':')[0], at = foldNow(v);
   const crumb = k === 'path' && v.length > 5 ? `<span class="crumb"><button data-a="tab" data-v="files">Phone storage</button>${v.slice(5).split('/').slice(0, -1).map((x, i, a) => ` / <button data-a="crumb" data-v="${esc(a.slice(0, i + 1).join('/'))}">${esc(x)}</button>`).join('')}</span>` : '';
-  return head(esc(t), (crumb && fs.length ? crumb + '<br>' : crumb) + (k !== 'find' && fs.length ? `${pl(fs.length, 'file')}, ${size(sum(fs))}` : ''), 1, k === 'mark' && v !== 'mark:fav' ? `<button class="ic" data-a="editmark" data-v="${esc(v.slice(5))}" aria-label="Edit mark">${I.pen}</button>` : k === 'path' ? `<button class="ic" data-a="newfolder" data-v="${esc(v.slice(5))}" aria-label="New folder">${I.plus}</button><button class="ic" data-a="dirmenu" data-v="${esc(v.slice(5))}" aria-label="Folder options">${I.more}</button>` : k === 'safe' ? `<button class="ic" data-a="back" aria-label="Lock">${I.lock}</button><button class="ic" data-a="safemenu" aria-label="Safe folder options">${I.more}</button>` : '') +
+  return head(esc(t), (at != null ? `<span class="crumb">${esc(['Phone storage', ...at.split('/').filter(Boolean)].join(' / '))}</span><br>` : '') + (crumb && fs.length ? crumb + '<br>' : crumb) + (k !== 'find' && fs.length ? `${pl(fs.length, 'file')}, ${size(sum(fs))}` : ''), 1, k === 'mark' && v !== 'mark:fav' ? `<button class="ic" data-a="editmark" data-v="${esc(v.slice(5))}" aria-label="Edit mark">${I.pen}</button>` : k === 'path' ? `<button class="ic" data-a="newfolder" data-v="${esc(v.slice(5))}" aria-label="New folder">${I.plus}</button><button class="ic" data-a="dirmenu" data-v="${esc(v.slice(5))}" aria-label="Folder options">${I.more}</button>` : k === 'safe' ? `<button class="ic" data-a="back" aria-label="Lock">${I.lock}</button><button class="ic" data-a="safemenu" aria-label="Safe folder options">${I.more}</button>` : '') +
   (k === 'find' ? `<div class="sec" style="margin-bottom:20px"><label class="search">${I.search}<input id="q" type="text" enterkeyhint="search" autocomplete="off" aria-label="Search" placeholder="Names, or words inside files" value="${esc(U.q)}"></label></div><div class="row filt">${[['image', 'Images'], ['video', 'Videos'], ['doc', 'Documents'], ['audio', 'Audio'], ['week', 'This week'], ['big', 'Over 100 MB'], ['hidden', 'Hidden']].map(([a, b]) => `<button class="chip ${U.qf === a ? 'on' : ''}" style="--mc:var(--sun)" data-a="qf" data-v="${a}" aria-pressed="${U.qf === a}">${b}</button>`).join('')}</div><p class="sm" id="rdn">${readNote()}</p>` : '') +
-  tools(v) + `<div id="res" style="padding-bottom:${U.sel ? 170 : 24}px">${results(v)}</div>`;
+  foldTabs(v) + tools(v) + `<div id="res" style="padding-bottom:${U.sel ? 170 : 24}px">${results(v)}</div>`;
 }
 
 /* ---------- render ---------- */
@@ -226,7 +241,7 @@ function theme() { const l = S.me.look, r = document.documentElement.dataset.the
 let barNow = ''; const bars = on => { if (!Phone) return; const s = (on ?? $('#app').dataset.look === 'dark') ? 'DARK' : 'LIGHT'; if (App.viewer?.open && on == null) return; const k = s + !!on; if (k !== barNow) { barNow = k; Capacitor.Plugins.SystemBars?.setStyle({ style: s }).catch(() => {}).then(() => Phone.P.screen({ black: !!on })).catch(() => {}); } };
 function render(keep) {
   const G = keep ? null : U.go; U.go = null; V++; if (!keep) U.n = G?.s ? G.s.n : 0; if (!ready) return; if (Phone?.safe.shown && !inSafe()) { App.sound.lock(); Phone.safe.hide(); } theme(); if (top() !== U.pickFor) U.pickFor = null; const m = $('#main'), y = m.scrollTop, v = top(), rows = keep ? [...m.querySelectorAll('.row')].map(e => e.scrollLeft) : G?.s?.r, under = $('#over').classList.contains('on') || $('#scan').classList.contains('on');
-  const html = v ? listView(v) : { deck, files: filesTab, sweep }[U.tab](); let glide; if (keep || under) glide = Motion.swap(m, html, keep && !under && v); else Motion.scene(m, html, G?.dir || 0);
+  const html = v ? listView(v) : { deck, files: filesTab, sweep }[U.tab](); let glide; if (keep || under) glide = Motion.swap(m, html, keep && !under && !U.still && v); else Motion.scene(m, html, G?.dir || 0);
   if (rows) m.querySelectorAll('.row').forEach((e, i) => { if (rows[i]) e.scrollLeft = rows[i]; }); m.scrollTop = keep ? y : G?.s?.y || 0; glide?.(); if (!v && U.tab === 'deck') ringInit();
   const N = $('#nav'); if (!N.children.length) N.innerHTML = NAV.map(([k, n]) => `<button data-a="tab" data-v="${k}">${n}</button>`).join(''); for (const b of N.children) U.tab === b.dataset.v ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current'); bar(); save();
 }
@@ -240,7 +255,7 @@ const picked = () => U.sel.size ? `<b>${U.sel.size}</b><small>${size(sum([...U.s
 function bar() {
   const n = U.sel?.size, v = top(), B = $('#bar'), k = U.sel ? 'sel' + v + !!n : '', old = B.firstElementChild; if (k && k === B.dataset.k && old) { old.querySelector('.t').innerHTML = picked(); return; } B.dataset.k = k; const up = old?.matches('.selbar'), fab = old?.matches('.fab'), b = (a, i, t, c = '') => `<button class="ic ${c}" data-a="${a}" aria-label="${t}">${I[i]}</button>`;
   if (up && !k) { const g = old; app.append(g); g.inert = true; g.querySelectorAll('[data-a]').forEach(b => b.removeAttribute('data-a')); g.classList.add('leaving'); Motion.run(g, [{ transform: 'none' }, { transform: 'translateY(-100%)' }], 200, { fill: 'forwards' }).then(() => g.remove()); }
-  B.innerHTML = !U.sel ? U.tab === 'files' && (!v || v.startsWith('path:') || v === 'type:doc') ? `<button class="fab" data-a="scan" aria-label="Scan a document">${I.scan}</button>` : '' : `<div class="selbar">${b('unsel', 'x', 'Stop selecting')}<div class="t" role="status">${picked()}</div><button class="link" data-a="selall">${n && n === U.list?.length ? 'Clear' : 'All'}</button>${!n ? '' : v === 'bin:' ? b('restore', 'undo', 'Restore') + b('forever', 'boom', 'Delete permanently', 'bad') : v === 'safe:' ? b('sharesel', 'share', 'Share') + b('vout', 'unlock', 'Move out') + b('forever', 'boom', 'Delete permanently', 'bad') : v === 'sweep:tmp' ? b('forever', 'boom', 'Delete permanently', 'bad') : b('sharesel', 'share', 'Share') + b('delsel', 'bin', 'Move to bin') + b('moresel', 'more', 'More')}</div>`;
+  B.innerHTML = !U.sel ? U.tab === 'files' && (!v || v.startsWith('path:') || v === 'type:doc') ? `<button class="fab" data-a="scan" aria-label="Scan a document">${I.scan}</button>` : '' : `<div class="selbar">${b('unsel', 'x', 'Stop selecting')}<div class="t" role="status">${picked()}</div><button class="link" data-a="selall">${n && n === U.list?.length ? 'Clear' : 'All'}</button>${!n ? '' : v === 'bin:' ? b('restore', 'undo', 'Restore') + b('forever', 'boom', 'Delete permanently', 'bad') : v === 'safe:' ? b('sharesel', 'share', 'Share') + b('vout', 'unlock', 'Move out') + b('moresel', 'more', 'More') : v === 'sweep:tmp' ? b('forever', 'boom', 'Delete permanently', 'bad') : b('sharesel', 'share', 'Share') + b('delsel', 'bin', 'Move to bin') + b('moresel', 'more', 'More')}</div>`;
   const e = B.firstElementChild; if (e?.matches('.selbar') && !up) Motion.run(e, [{ transform: 'translateY(-100%)' }, { transform: 'none' }], 260); else if (e?.matches('.fab') && !fab) Motion.run(e, [{ transform: 'scale(.3)', opacity: 0 }, { transform: 'none', opacity: 1 }], 260);
 }
 
@@ -268,15 +283,15 @@ const free = (n, p) => { let i = 1, x = n; const d = n.lastIndexOf('.'), a = d >
 /* ---------- sheets ---------- */
 // Menus open where your finger is: next to the button you tapped or the file you held. Only a message that comes by itself,
 // such as "saved", rises from the bottom. While one is open, whatever follows stays in the same place.
-let tapped = null, popAt = null, closed = 0, opened = 0, loose = 0; // loose: a long-press menu, which lets you go on selecting files around it
+let tapped = null, popAt = null, closed = 0, opened = 0;
 const sheet = h => {
   const v = $('#veil'), open = v.classList.contains('on'), t = performance.now(), old = v.firstElementChild; if (!open) popAt = tapped && t - tapped.t < 700 ? tapped.r : t - closed < 150 ? popAt : null; const h0 = open && old?.offsetHeight, y0 = open && old?.offsetTop;
-  Motion.swap(v, popAt ? `<div class="pop" role="dialog" aria-modal="${!loose}">${h}</div>` : `<div class="sheet" role="dialog" aria-modal="true"><i class="grab"></i>${h}</div>`); v.classList.toggle('loose', !!loose); const s = v.firstElementChild; if (popAt) place(s); if (!open) { opened = t; void s.offsetWidth; v.classList.add('on'); }
+  Motion.swap(v, popAt ? `<div class="pop" role="dialog" aria-modal="true">${h}</div>` : `<div class="sheet" role="dialog" aria-modal="true"><i class="grab"></i>${h}</div>`); const s = v.firstElementChild; if (popAt) place(s); if (!open) { opened = t; void s.offsetWidth; v.classList.add('on'); }
   else if (h0 && Math.abs(h0 - s.offsetHeight) > 2) Motion.run(s, popAt ? [{ height: h0 + 'px', top: y0 + 'px' }, { height: s.offsetHeight + 'px', top: s.style.top }] : [{ height: h0 + 'px' }, { height: s.offsetHeight + 'px' }], 200);
   setTimeout(() => v.classList.contains('on') && $('#veil #nm')?.focus({ preventScroll: true }), open ? 60 : 220);
 };
 function place(s) {
-  const v = $('#veil'), c = getComputedStyle(v), W = v.clientWidth, H = v.clientHeight, T = loose && $('.selbar') ? $('.selbar').offsetHeight + 6 : (parseFloat(c.scrollPaddingTop) || 0) + 8, B = H - (parseFloat(c.scrollPaddingBottom) || 0) - 8, a = popAt; s.style.maxHeight = B - T + 'px'; const w = s.offsetWidth, h = s.offsetHeight, mx = a.x + a.w / 2, my = a.y + a.h / 2;
+  const v = $('#veil'), c = getComputedStyle(v), W = v.clientWidth, H = v.clientHeight, T = (parseFloat(c.scrollPaddingTop) || 0) + 8, B = H - (parseFloat(c.scrollPaddingBottom) || 0) - 8, a = popAt; s.style.maxHeight = B - T + 'px'; const w = s.offsetWidth, h = s.offsetHeight, mx = a.x + a.w / 2, my = a.y + a.h / 2;
   const x = Math.max(10, Math.min(W - w - 10, mx > W / 2 ? a.x + a.w - w : a.x)), below = a.y + a.h + 4, above = a.y - h - 4, y = Math.max(T, below + h <= B ? below : above >= T ? above : B - h); s.style.left = x + 'px'; s.style.top = y + 'px'; s.style.transformOrigin = `${Math.max(0, Math.min(w, mx - x))}px ${Math.max(0, Math.min(h, my - y))}px`;
 }
 addEventListener('resize', () => { const s = $('#veil.on .pop'); if (s) place(s); });
@@ -301,8 +316,15 @@ function menu(ids) {
   sheet(`${f ? '' : `<h2>${l.length} files, ${size(sum(l))}</h2>`}${view ? '' : `<div class="acts">${actB('share', 'share', 'Share')}${actB('amark', 'marks', 'Mark')}${actB('amove', 'move', 'Move')}${actB('adel', 'bin', 'Bin', 'b')}</div>`}<div class="opts">${f ? opt('openw', '', I.open, 'Open with') : ''}${opt('acopy', '', I.copy, 'Copy to')}${view ? opt('amove', '', I.move, 'Move to') : ''}${f ? opt('arename', '', I.pen, 'Rename') : ''}${f && f.t === 'image' && !view ? opt('aedit', '', I.edit, 'Edit') : ''}${f && (f.t === 'image' || f.t === 'audio') ? opt('useas', '', f.t === 'audio' ? I.bell : I.wall, f.t === 'audio' ? 'Use as ringtone' : 'Use as wallpaper') : ''}${f && canRead(f) ? opt('atext', '', I.text, 'Copy text') : ''}${pics ? opt('topdf', '', I.pdf, 'Turn into a PDF') : ''}${f && f.blob && App.dl ? opt('todl', '', I.down, 'Save to this device') : ''}${f && f.t === 'zip' ? opt('unzip', f.id, I.zip, 'Extract here') : opt('azip', '', I.zip, 'Compress to zip')}${opt('tosafe', '', I.lock, 'Move to safe folder')}${opt('ahide', '', I.eye, hid ? 'Unhide' : 'Hide')}${f ? opt('info', '', I.info, 'File info') : ''}${opt('aforever', '', I.boom, 'Delete permanently', '', 'bad')}</div>`);
 }
 const binMenu = ids => { act = { ids }; sheet(`<div class="opts">${opt('dorestore', '', I.undo, 'Restore')}${ids.length === 1 ? opt('binopen', '', I.eye, 'Open') : ''}${opt('aforever', '', I.boom, 'Delete permanently', '', 'bad')}</div>`); }, tmpMenu = ids => { act = { ids }; sheet(`<div class="opts">${opt('aforever', '', I.boom, 'Delete permanently', '', 'bad')}</div>`); }, outMenu = ids => { act = { ids }; const view = R?.mode === 'view'; sheet(`<div class="opts">${opt('outgo', '', I.unlock, 'Move out')}${ids.length === 1 ? opt('openw', '', I.open, 'Open with') : ''}${view ? '' : opt('share', '', I.share, 'Share')}${ids.length === 1 && canRead(F(ids[0])) ? opt('atext', '', I.text, 'Copy text') : ''}${ids.length === 1 ? opt('info', '', I.info, 'File info') : ''}${opt('aforever', '', I.boom, 'Delete permanently', '', 'bad')}</div>`); };
-// Holding a file selects it and shows what you can do with it, right there. Holding one of several selected files is about all of them.
-function longPress(id, x, y) { const v = top(); if (!U.sel) U.sel = new Set(); if (!U.sel.has(id)) U.sel.add(id); buzz(20); render(1); tapped = { t: performance.now(), r: { x: x - 14, y: y - 14, w: 28, h: 28 } }; loose = 1; ({ 'bin:': binMenu, 'sweep:tmp': tmpMenu, 'safe:': outMenu }[v] || menu)([...U.sel]); loose = 0; }
+// Holding a file only selects it. Its menu is the ⋮ at the end of a row, or the ⋮ on top once something is selected.
+// Keep holding and slide over other files to select them too.
+let slideFrom = null;
+function longPress(id) { const had = U.sel ? new Set(U.sel) : new Set(); (U.sel ||= new Set()).add(id); buzz(20); render(1); slideFrom = { i: U.list.findIndex(f => f.id === id), last: -1, had, x: 0, y: 0, t: 0 }; }
+function slideTo(x, y) {
+  const s = slideFrom, m = $('#main'), b = m.getBoundingClientRect(); s.x = x; s.y = y; if (!s.t) { const step = () => { if (slideFrom !== s) return; const v = s.y < b.top + 110 ? s.y - b.top - 110 : s.y > b.bottom - 90 ? s.y - b.bottom + 90 : 0; if (v) { m.scrollTop += Math.max(-16, Math.min(16, v / 5)); reach(); } s.t = requestAnimationFrame(step); }; s.t = requestAnimationFrame(step); } reach();
+  function reach() { const e = document.elementFromPoint(s.x, Math.max(b.top + 70, Math.min(b.bottom - 4, s.y)))?.closest?.('#res [data-long]'), k = e ? U.list.findIndex(f => f.id === +e.dataset.long) : -1; if (k < 0 || k === s.last) return; const was = U.sel, lo = Math.min(s.i, k), hi = Math.max(s.i, k); s.last = k; U.sel = new Set(s.had); for (let n = lo; n <= hi; n++) U.sel.add(U.list[n].id); const l = [...new Set([...was, ...U.sel])].filter(v => was.has(v) !== U.sel.has(v)); if (l.length) { buzz(5); mend(l); } }
+}
+const rowMenu = id => ({ 'bin:': binMenu, 'sweep:tmp': tmpMenu, 'safe:': outMenu }[top()] || menu)([id]);
 const moreSheet = f => menu([f.id]);
 const tog = (a, on, t, s = '') => `<button class="opt" data-a="${a}" aria-pressed="${!!on}"><span style="flex:1">${t}${s ? `<small>${s}</small>` : ''}</span><i class="tgl ${on ? 'on' : ''}"></i></button>`;
 function shareSheet(ids) { const l = ids.map(F), pic = l.some(f => f.t === 'image'); act = { ids, o: act?.o || { loc: 1 } }; const o = act.o, sz = sum(l) * (o.small && pic ? .22 : 1); sheet(`<h2>Share ${l.length === 1 ? esc(l[0].n) : pl(l.length, 'file')}</h2><p class="sm">${o.small && pic ? 'About ' : ''}${size(sz)} will be sent</p><div class="opts">${pic ? tog('so:loc', o.loc, 'Remove location', 'So nobody sees where a photo was taken') + tog('so:small', o.small, 'Make photos smaller', 'Quicker to send, a little less detail') : ''}${l.length > 1 ? tog('so:zip', o.zip, 'Send as one zip') : ''}</div><button class="btn go" data-a="sharego">Choose app</button><button class="btn" data-a="shut">Cancel</button>`); }
@@ -397,6 +419,7 @@ const cur = () => [R.ids[R.i]], leave = () => { U.sel = null; shut(); if (R) { d
 const A = {
   sharefile(l) { act = null; shareSheet(l); }, filemenu(v) { menu([v]); },
   poke() { U.say++; buzz(8); render(1); $('.buddy')?.classList.add('hop'); }, godeck() { A.tab('deck'); }, goclean() { A.tab('sweep'); },
+  rowmenu(v) { rowMenu(+v); }, fold(v) { toFold(v); },
   selday(v) { const l = inGroup(v).map(f => f.id), all = l.every(i => U.sel.has(i)); l.forEach(i => all ? U.sel.delete(i) : U.sel.add(i)); buzz(8); mend(l); }, caches() { Phone.P.clearCaches().catch(() => {}); },
   grant() { S.me.name = ($('#gn')?.value || '').trim().slice(0, 12); Phone.askAccess(); },
   recent(v) { v = +v; const f = F(v); if (!isPic(f)) return openFile(f, live().filter(x => x.t === f.t).sort((a, b) => b.d - a.d)); openView(v, live().filter(isPic).sort((a, b) => b.d - a.d).map(f => f.id)); },
@@ -427,7 +450,7 @@ const A = {
   tosafe() { const l = ids(), put = () => { const fs = l.map(F).filter(Boolean); App.sound.gone(l); fs.forEach(f => { f.vault = 1; f.rev = 'keep'; }); leafOf(l); leave(); toast(Phone ? `Locking ${pl(fs.length, 'file')} in the safe folder` : `${pl(fs.length, 'file')} in the safe folder`); if (Phone) Phone.settled().then(() => { const n = fs.filter(f => f.vault).length; if (n) toast(`${pl(n, 'file')} in the safe folder`); }); }; Safe.ready ? put() : askPin(put); },
   vout() { act = { ids: [...U.sel] }; A.outgo(); }, vout1() { act = { ids: cur() }; A.outgo(); }, outgo() { const l = ids(), fs = l.map(F); App.sound.gone(l); fs.forEach(f => f.vault = 0); leafOf(l); leave(); toast(`Moved ${pl(l.length, 'file')} back to ${fs.every(f => f.p === fs[0].p) && fs[0].p ? fs[0].p.split('/').pop() : 'the library'}`); },
   tab(v) { const same = v === U.tab && !top(); go(() => { U.sel = null; U.open = false; U.stack = []; U.tab = v; }, !same); },
-  open(v) { go(() => { U.sel = null; if (v === 'find:') { U.q = U.qf = ''; U.hits = null; } U.stack.push(v); }); if (v === 'find:') $('#q')?.focus(); }, back() { go(() => { U.sel = null; if (top() === 'safe:') U.open = false; U.stack.pop(); }, 1); },
+  open(v) { go(() => { U.sel = null; if (v === 'find:') { U.q = U.qf = ''; U.hits = null; } if (v.startsWith('type:')) delete U.fold[v.slice(5)]; U.stack.push(v); }); if (v === 'find:') $('#q')?.focus(); }, back() { go(() => { U.sel = null; if (top() === 'safe:') U.open = false; U.stack.pop(); }, 1); },
   openday(v) { go(() => U.stack.push('day:' + v)); },
   goday(v) { const r = $('#ring'), s = r.querySelector(`[data-day="${v}"]`); r.scrollTo({ left: s.offsetLeft - (r.clientWidth - s.offsetWidth) / 2, behavior: 'smooth' }); },
   dupopen(v) { v = +v; const g = sets(top().slice(4)).find(g => g.some(f => f.id === v)), f = F(v); if (isPic(f)) openView(v, g.filter(isPic).map(f => f.id), { dup: 1 }); else openFile(f); },
@@ -476,9 +499,17 @@ const app = $('#app');
 app.addEventListener('click', e => { if (moved) return; if (held) { held = 0; e.preventDefault(); return; } const V = $('#veil'), inV = e.target.closest('#veil'); if (!inV && V.classList.contains('on')) A.shut(); if (e.target.id === 'veil') return A.shut(); const b = e.target.closest('[data-a]'); if (b && !inV) tapped = { t: performance.now(), r: Motion.box(b.getBoundingClientRect()) }; if (b && !b.disabled) { if (b.dataset.a !== 'toastundo') $('#toast').classList.remove('on'); A[b.dataset.a](b.dataset.v); } });
 app.addEventListener('pointerdown', e => {
   held = 0; clearTimeout(lp); if (e.target.closest('#veil')) return; const a = Motion.box({ left: e.clientX, top: e.clientY, width: 0, height: 0 }), fd = e.target.closest('[data-dir]'), b = e.target.closest('[data-long]');
-  if (fd && !U.sel) lp = setTimeout(() => { held = 1; buzz(20); tapped = { t: performance.now(), r: { x: a.x - 14, y: a.y - 14, w: 28, h: 28 } }; dirMenu(fd.dataset.dir); }, 460); else if (b && !fd) lp = setTimeout(() => { held = 1; longPress(+b.dataset.long, a.x, a.y); }, 460);
+  if (fd && !U.sel) lp = setTimeout(() => { held = 1; buzz(20); tapped = { t: performance.now(), r: { x: a.x - 14, y: a.y - 14, w: 28, h: 28 } }; dirMenu(fd.dataset.dir); }, 460); else if (b && !fd && !e.target.closest('.dm')) lp = setTimeout(() => { held = 1; longPress(+b.dataset.long); }, 460);
 });
-['pointerup', 'pointercancel', 'pointerleave'].forEach(t => app.addEventListener(t, () => { clearTimeout(lp); if (held && t !== 'pointerleave') setTimeout(() => { held = 0; }, 60); })); $('#main').addEventListener('scroll', () => { clearTimeout(lp); if ($('#veil').matches('.on.loose') && performance.now() - opened > 350) shut(); });
+['pointerup', 'pointercancel', 'pointerleave'].forEach(t => app.addEventListener(t, () => { clearTimeout(lp); if (held && t !== 'pointerleave') setTimeout(() => { held = 0; }, 60); })); $('#main').addEventListener('scroll', () => { clearTimeout(lp); const r = $('.folds'); r?.classList.toggle('stuck', r.getBoundingClientRect().top - $('#main').getBoundingClientRect().top <= (parseFloat(getComputedStyle(r).top) || 0) + 1); });
+// Slide on after a long press to select more; swipe sideways to the next folder. The finger's own element is listened to,
+// because the list may be drawn again under it.
+$('#main').addEventListener('touchstart', e => {
+  if (e.touches.length > 1) return; const n = e.target, { clientX: x0, clientY: y0 } = e.touches[0], t0 = performance.now(), W = app.clientWidth, side = x0 > 24 && x0 < W - 24 && !n.closest('.row,input') && !!top()?.startsWith('type:'); let dx = 0, dy = 0, many = 0; slideFrom = null;
+  const mv = e => { if (e.touches.length > 1) many = 1; const t = e.touches[0]; dx = t.clientX - x0; dy = t.clientY - y0; if (slideFrom) { if (e.cancelable) e.preventDefault(); if (slideFrom.t || Math.hypot(dx, dy) > 12) slideTo(t.clientX, t.clientY); } else if (Math.hypot(dx, dy) > 12) clearTimeout(lp); };
+  const end = e => { n.removeEventListener('touchmove', mv); n.removeEventListener('touchend', end); n.removeEventListener('touchcancel', end); const s = slideFrom; slideFrom = null; if (s) { cancelAnimationFrame(s.t); setTimeout(() => { held = 0; }, 60); return; } if (e.type === 'touchend' && side && !many && !U.sel && !R && Math.abs(dx) > 64 && Math.abs(dx) > Math.abs(dy) * 1.8 && performance.now() - t0 < 700) nextFold(dx < 0 ? 1 : -1); };
+  n.addEventListener('touchmove', mv, { passive: false }); n.addEventListener('touchend', end); n.addEventListener('touchcancel', end);
+}, { passive: true });
 // Pull down at the top to look for new files. The sun comes up while you pull.
 {
   const m = $('#main'), p = $('#pull'); let x0 = 0, y0 = 0, on = 0, d = 0, busy = 0; const FULL = 64, set = (v, ms) => { d = v; const t = ms ? `transform ${ms}ms cubic-bezier(.2,.8,.2,1)` : 'none'; m.style.transition = p.style.transition = t; m.style.transform = v ? `translateY(${v}px)` : ''; p.style.transform = `translateY(${v - 74}px)`; p.style.setProperty('--p', Math.min(1, v / FULL)); };
